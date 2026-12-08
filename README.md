@@ -53,10 +53,14 @@ request lands in Proxy history. Ctrl+Enter sends, Ctrl+S saves.
 | **Ad & tracker blocking** *(adblock plugin)* | Ghostery engine (EasyList, uBlock Origin filters, trackers), in normal and private tabs, cached to disk. Live block count + Retry in Settings. |
 | **YouTube ad shield** *(adblock plugin)* | Also inside YouTube players embedded in other sites. Removes ad breaks from YouTube's player data before the player reads it, skips any ad that still slips through, hides feed/banner ads and the "ad blockers not allowed" wall. Follows the ad-blocking switch. |
 | **Bookmarks & history** | Star in the address bar; history auto-recorded (2000 cap). **Library** overlay: Bookmarks · History · Sessions, with filter. |
+| **Tabs (best of every browser)** | Chrome-style **right-click tab menu**, **pinned tabs**, coloured **tab groups** (collapse, rename, drag in/out) and **drag-to-reorder** · **Tab search** `Ctrl+Shift+A` (Chrome) · **Split view** — two tabs side by side, draggable divider `Ctrl+Alt+S` (Edge/Vivaldi/Arc) · **Vertical tabs** `Ctrl+Alt+V` (Edge/Vivaldi) · **Sleeping tabs** that keep their back/forward history (Edge) · speaker icon to **mute a tab**. |
+| **Reading & video** | **Reader view** `F9` with font, size, width and light/sepia/dark themes (Firefox/Safari) · **Picture-in-picture** `Ctrl+Alt+P` or right-click a video, embedded players too (Firefox/Opera). |
+| **Command palette & sidebar** | **Command palette** `Ctrl+Shift+P` / `F2`: every command, tab, bookmark and history entry in one box (Vivaldi/Arc) · **Sidebar web panels**: WhatsApp, Telegram, ChatGPT… docked on the right, add any site with **+** (Opera/Vivaldi). |
 | **Keyboard shortcuts** | Every shortcut is **rebindable** in Settings, groups switch on/off, a **master switch** cuts off chosen groups at once, and **your own shortcuts** open a site or search — in-app or system-wide. |
 | **Chrome extensions** | Install from the **Chrome Web Store** (🧩 button → chromewebstore.google.com), toolbar action icons, installed extensions restored on launch. |
 | **Your data** | Export/import one `.json` backup (bookmarks, history, sessions, shortcuts, search engines, startup choice); clear history, cookies, cache. |
-| **Cross-platform** | One codebase for Windows 11 and macOS. |
+| **Cross-platform** | One codebase for Windows 11, macOS and Linux. (On Windows/macOS the window is excluded from capture directly; on Linux use **Clean screen share** — see below.) |
+| **Screen-share hiding (Linux)** | Linux has no exclude-from-capture, so Bro ships four tools: **clean-share window** (`Ctrl+Shift+M`, share "Bro Clean Screen"), a **screenshot guard** (Settings → Privacy, off by default), a **Wayland ScreenCast portal**, and an **Xephyr stage** for "Entire screen". See [docs/LINUX.md](docs/LINUX.md) for setup and dependencies. |
 
 ---
 
@@ -119,6 +123,7 @@ BRO_PLUGINS=overlay-hiding,opacity npm start   # browser-only build (no API/Prox
 BRO_PLUS_CONFIG_DIR=D:\bro-plus npm start      # portable: all state in one folder
 npm run typecheck                              # tsc --noEmit (strict)
 npm run pack                                   # unpacked app in release/
+npm run dist:linux                             # Linux AppImage (see docs/LINUX.md)
 ```
 
 Data lives in `%APPDATA%\bro-plus` (separate from Bro's `bro-browser` profile).

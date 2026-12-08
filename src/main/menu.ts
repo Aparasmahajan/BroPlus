@@ -27,6 +27,7 @@ export function buildMenu(browser: Browser): void {
       label: 'File',
       submenu: [
         item('tab.new', 'New Tab'),
+        item('tab.newWindow', 'New Window'),
         item('tab.newPrivate', 'New Private Tab'),
         item('tab.reopenClosed', 'Reopen Closed Tab'),
         item('tab.close', 'Close Tab'),

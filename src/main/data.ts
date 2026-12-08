@@ -1,7 +1,6 @@
 import { dialog } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { Browser } from './browser';
-import type { MainWindow } from './window';
 import type { Bookmark, HistoryEntry, Prefs, SavedSession, SearchConfig } from '../shared/ipc-contract';
 import type { ShortcutConfig } from '../shared/shortcuts';
 
@@ -24,7 +23,8 @@ interface BroBackup {
   prefs: Prefs;
 }
 
-export async function exportData(mw: MainWindow, browser: Browser): Promise<string | null> {
+export async function exportData(browser: Browser): Promise<string | null> {
+  const mw = browser.mw;
   const stamp = new Date().toISOString().slice(0, 10);
   const { canceled, filePath } = await dialog.showSaveDialog(mw.win, {
     title: 'Export Bro data',
@@ -34,7 +34,7 @@ export async function exportData(mw: MainWindow, browser: Browser): Promise<stri
   if (canceled || !filePath) return null;
 
   // The tabs open right now go in as one more saved session.
-  const open = browser.tabs.snapshot().tabs;
+  const open = browser.snapshotAll();
   const sessions = open.length
     ? [{ id: `open-${Date.now()}`, name: `Open tabs (exported ${stamp})`, ts: Date.now(), tabs: open }, ...browser.sessions.list()]
     : browser.sessions.list();
@@ -55,7 +55,8 @@ export async function exportData(mw: MainWindow, browser: Browser): Promise<stri
 }
 
 /** Bookmarks/history/sessions are merged; shortcuts, search and prefs are replaced. */
-export async function importData(mw: MainWindow, browser: Browser): Promise<string | null> {
+export async function importData(browser: Browser): Promise<string | null> {
+  const mw = browser.mw;
   const { canceled, filePaths } = await dialog.showOpenDialog(mw.win, {
     title: 'Import Bro data',
     properties: ['openFile'],

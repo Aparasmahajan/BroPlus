@@ -1,5 +1,4 @@
-import { app, dialog, ipcMain } from 'electron';
-import type { MainWindow } from './window';
+import { app, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import type { Browser } from './browser';
 import { exportData, importData } from './data';
 import type { PluginInfo } from '../core/plugin';
@@ -13,15 +12,17 @@ import {
   type OfflineWhat,
   type Prefs,
   type SearchConfig,
+  type TabDragStart,
 } from '../shared/ipc-contract';
 import { isCommandId, type CustomShortcut, type ShortcutGroupId } from '../shared/shortcuts';
 
 /**
- * Wire every CORE renderer→main channel to the window + browser controllers.
- * Feature channels (overlay:*, opacity:*, adblock:*, api:*, proxy:*) are
- * registered by their own plugins' registerMain via ctx.ipc.
+ * Wire every CORE renderer→main channel to the browser. Each message acts on the window
+ * it came from (its tabs, overlays, palette, plugin panels), whichever window has focus.
+ * Feature channels (overlay:*, opacity:*, adblock:*, api:*, proxy:*) are registered by
+ * their own plugins' registerMain via ctx.ipc.
  */
-export function registerIpc(mw: MainWindow, browser: Browser, pluginInfos: PluginInfo[]): void {
+export function registerIpc(browser: Browser, pluginInfos: PluginInfo[]): void {
   // On macOS the app outlives its window and boots a fresh one on 'activate';
   // drop the old handlers first (ipcMain.handle throws on a duplicate).
   for (const ch of Object.values(Channel)) {
@@ -29,141 +30,176 @@ export function registerIpc(mw: MainWindow, browser: Browser, pluginInfos: Plugi
     ipcMain.removeAllListeners(ch);
   }
 
-  const { tabs, shortcuts } = browser;
+  const on = (ch: string, fn: (e: IpcMainEvent, ...args: any[]) => void) =>
+    ipcMain.on(ch, (e, ...args) => browser.forSender(e.sender, () => fn(e, ...args)));
+  const handle = (ch: string, fn: (e: IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+    ipcMain.handle(ch, (e, ...args) => browser.forSender(e.sender, () => fn(e, ...args)));
+  const { shortcuts } = browser;
+  const mw = () => browser.mw;
 
   // Frameless window controls.
-  ipcMain.on(Channel.WindowMinimize, () => mw.win.minimize());
-  ipcMain.on(Channel.WindowMaximizeToggle, () =>
-    mw.win.isMaximized() ? mw.win.unmaximize() : mw.win.maximize(),
+  on(Channel.WindowMinimize, () => mw().win.minimize());
+  on(Channel.WindowMaximizeToggle, () =>
+    mw().win.isMaximized() ? mw().win.unmaximize() : mw().win.maximize(),
   );
-  ipcMain.on(Channel.WindowClose, () => mw.win.close());
+  on(Channel.WindowClose, () => mw().win.close());
 
-  // Overlay mode (click-through + on top).
-  ipcMain.on(Channel.SetOverlayMode, (_e, on: boolean) => mw.setOverlayMode(on));
-  ipcMain.handle(Channel.GetOverlayMode, () => mw.getOverlayMode());
+  // Overlay mode (click-through + on top). Screen-share hiding and opacity are plugins.
+  on(Channel.SetOverlayMode, (_e, on: boolean) => mw().setOverlayMode(on));
+  handle(Channel.GetOverlayMode, () => mw().getOverlayMode());
+  handle(Channel.GetCleanShare, () => browser.cleanShare.state());
 
   // Tabs / navigation.
-  ipcMain.on(Channel.TabNew, (_e, url?: string) => tabs.newTab(url));
-  ipcMain.on(Channel.TabClose, (_e, id: number) => tabs.closeTab(id));
-  ipcMain.on(Channel.TabActivate, (_e, id: number) => tabs.activate(id));
+  on(Channel.TabNew, (_e, url?: string) => browser.tabs.newTab(url));
+  on(Channel.TabClose, (_e, id: number) => browser.tabs.closeTab(id));
+  on(Channel.TabActivate, (_e, id: number) => browser.tabs.activate(id));
+  on(Channel.TabMenu, (_e, id: number) => browser.showTabMenu(id));
+  on(Channel.TabMute, (_e, p: { id: number; muted: boolean }) => {
+    browser.tabs.setMuted(Number(p?.id), !!p?.muted);
+  });
+  on(Channel.TabMove, (_e, p: { id: number; toIndex: number }) => browser.tabs.move(Number(p?.id), Number(p?.toIndex)));
+  // A tab / group chip dragged around: main follows the pointer between windows.
+  on(Channel.TabDragStart, (_e, p: TabDragStart) => {
+    if (p && typeof p === 'object') browser.startTabDrag(p);
+  });
+  on(Channel.TabDragEnd, () => browser.endTabDrag(true));
+  on(Channel.TabDragCancel, () => browser.endTabDrag(false));
+  on(Channel.TabGroupMenu, (_e, id: string) => browser.showGroupMenu(String(id)));
+  on(Channel.TabGroupToggle, (_e, id: string) => browser.tabs.toggleGroup(String(id)));
+  on(Channel.TabGroupRename, (_e, p: { id: string; name: string }) =>
+    browser.tabs.updateGroup(String(p?.id), { name: String(p?.name ?? '') }),
+  );
+  on(Channel.SplitRatio, (_e, x: number) => {
+    if (Number.isFinite(x)) browser.tabs.setSplitX(Number(x));
+  });
+
+  // Command palette / tab search.
+  handle(Channel.PaletteData, () => browser.paletteData());
+  on(Channel.PaletteClose, () => browser.palette.hide());
+
+  // Sidebar web panels.
+  handle(Channel.GetPanels, () => browser.panels.state(mw().win));
+  on(Channel.PanelToggle, (_e, id: string) => browser.panels.toggle(String(id)));
+  on(Channel.PanelMenu, (_e, id: string) => browser.showPanelMenu(String(id)));
+  on(Channel.PanelAdd, () => browser.addPanel());
   // Acting on the page from the toolbar brings the tabs back into view (leaves API/Proxy).
   const onPage = (fn: () => void) => {
     browser.showBrowse();
     fn();
   };
-  ipcMain.on(Channel.TabNavigate, (_e, p: NavigatePayload) => onPage(() => tabs.navigate(p.input, p.id)));
-  ipcMain.on(Channel.TabBack, (_e, id?: number) => onPage(() => tabs.back(id)));
-  ipcMain.on(Channel.TabForward, (_e, id?: number) => onPage(() => tabs.forward(id)));
-  ipcMain.on(Channel.TabReload, (_e, id?: number) => onPage(() => tabs.reload(id)));
-  ipcMain.on(Channel.TabStop, (_e, id?: number) => tabs.stop(id));
-  ipcMain.handle(Channel.TabList, () => tabs.list());
+  on(Channel.TabNavigate, (_e, p: NavigatePayload) => onPage(() => browser.tabs.navigate(p.input, p.id)));
+  on(Channel.TabBack, (_e, id?: number) => onPage(() => browser.tabs.back(id)));
+  on(Channel.TabForward, (_e, id?: number) => onPage(() => browser.tabs.forward(id)));
+  on(Channel.TabReload, (_e, id?: number) => onPage(() => browser.tabs.reload(id)));
+  on(Channel.TabStop, (_e, id?: number) => browser.tabs.stop(id));
+  handle(Channel.TabList, () => browser.tabs.list());
 
   // Overlays.
-  ipcMain.on(Channel.SettingsToggle, () => browser.toggleSettings());
-  ipcMain.on(Channel.SettingsClose, () => browser.closeSettings());
-  ipcMain.on(Channel.LibraryToggle, () => browser.toggleLibrary());
-  ipcMain.on(Channel.LibraryClose, () => browser.closeLibrary());
+  on(Channel.SettingsToggle, () => browser.toggleSettings());
+  on(Channel.SettingsClose, () => browser.closeSettings());
+  on(Channel.LibraryToggle, () => browser.toggleLibrary());
+  on(Channel.LibraryClose, () => browser.closeLibrary());
 
   // Mode switch + plugin host (what the chrome/settings UIs render from).
-  ipcMain.on(Channel.ModeSet, (_e, mode: string) => browser.setMode(String(mode)));
-  ipcMain.handle(Channel.PluginsList, () => pluginInfos);
+  on(Channel.ModeSet, (_e, mode: string) => browser.setMode(String(mode)));
+  handle(Channel.PluginsList, () => pluginInfos);
 
   // Bookmarks.
-  ipcMain.handle(Channel.GetBookmarks, () => browser.library.getBookmarks());
-  ipcMain.on(Channel.ToggleBookmark, (_e, p: { url: string; title: string }) =>
+  handle(Channel.GetBookmarks, () => browser.library.getBookmarks());
+  on(Channel.ToggleBookmark, (_e, p: { url: string; title: string }) =>
     browser.library.toggleBookmark(p.url, p.title),
   );
-  ipcMain.on(Channel.RemoveBookmark, (_e, url: string) => browser.library.removeBookmark(url));
+  on(Channel.RemoveBookmark, (_e, url: string) => browser.library.removeBookmark(url));
 
   // History.
-  ipcMain.handle(Channel.GetHistory, () => browser.library.getHistory());
-  ipcMain.on(Channel.ClearHistory, () => browser.library.clearHistory());
+  handle(Channel.GetHistory, () => browser.library.getHistory());
+  on(Channel.ClearHistory, () => browser.library.clearHistory());
 
   // Shortcuts.
-  ipcMain.handle(Channel.GetShortcuts, () => shortcuts.state());
-  ipcMain.on(Channel.SetShortcutKeys, (_e, p: { id: string; keys: string[] }) =>
+  handle(Channel.GetShortcuts, () => shortcuts.state());
+  on(Channel.SetShortcutKeys, (_e, p: { id: string; keys: string[] }) =>
     shortcuts.setKeys(String(p.id), Array.isArray(p.keys) ? p.keys.map(String) : []),
   );
-  ipcMain.on(Channel.ResetShortcuts, (_e, id?: string) => shortcuts.reset(id || undefined));
-  ipcMain.on(Channel.SetGroupEnabled, (_e, p: { group: ShortcutGroupId; enabled: boolean }) =>
+  on(Channel.ResetShortcuts, (_e, id?: string) => shortcuts.reset(id || undefined));
+  on(Channel.SetGroupEnabled, (_e, p: { group: ShortcutGroupId; enabled: boolean }) =>
     shortcuts.setGroupEnabled(p.group, !!p.enabled),
   );
-  ipcMain.on(Channel.SetMasterTargets, (_e, groups: ShortcutGroupId[]) =>
+  on(Channel.SetMasterTargets, (_e, groups: ShortcutGroupId[]) =>
     shortcuts.setMasterTargets(Array.isArray(groups) ? groups : []),
   );
-  ipcMain.on(Channel.ToggleMaster, () => shortcuts.toggleMaster());
-  ipcMain.on(Channel.SaveCustomShortcut, (_e, s: CustomShortcut) => shortcuts.saveCustom(s));
-  ipcMain.on(Channel.RemoveCustomShortcut, (_e, id: string) => shortcuts.removeCustom(id));
-  ipcMain.on(Channel.SetShortcutRecording, (_e, on: boolean) => shortcuts.setRecording(!!on));
-  ipcMain.on(Channel.RunCommand, (_e, id: string) => {
+  on(Channel.ToggleMaster, () => shortcuts.toggleMaster());
+  on(Channel.SaveCustomShortcut, (_e, s: CustomShortcut) => shortcuts.saveCustom(s));
+  on(Channel.RemoveCustomShortcut, (_e, id: string) => shortcuts.removeCustom(id));
+  on(Channel.SetShortcutRecording, (_e, on: boolean) => shortcuts.setRecording(!!on));
+  on(Channel.RunCommand, (_e, id: string) => {
     if (isCommandId(id)) shortcuts.run(id);
   });
 
   // Search engines.
-  ipcMain.handle(Channel.GetSearch, () => browser.search.get());
-  ipcMain.on(Channel.SetSearch, (_e, cfg: SearchConfig) => browser.search.set(cfg));
+  handle(Channel.GetSearch, () => browser.search.get());
+  on(Channel.SetSearch, (_e, cfg: SearchConfig) => browser.search.set(cfg));
 
   // Find in page.
-  ipcMain.on(Channel.FindInPage, (_e, p: FindPayload) => browser.find(p));
-  ipcMain.on(Channel.FindStop, () => browser.stopFind());
+  on(Channel.FindInPage, (_e, p: FindPayload) => browser.find(p));
+  on(Channel.FindStop, () => browser.stopFind());
 
   // Saved sessions.
-  ipcMain.handle(Channel.GetSessions, () => browser.sessions.list());
-  ipcMain.on(Channel.SaveSession, (_e, name: string) => browser.saveSession(String(name ?? '')));
-  ipcMain.on(Channel.OpenSession, (_e, id: string) => browser.openSession(id));
-  ipcMain.on(Channel.RemoveSession, (_e, id: string) => browser.sessions.remove(id));
+  handle(Channel.GetSessions, () => browser.sessions.list());
+  on(Channel.SaveSession, (_e, name: string) => browser.saveSession(String(name ?? '')));
+  on(Channel.OpenSession, (_e, id: string) => browser.openSession(id));
+  on(Channel.RemoveSession, (_e, id: string) => browser.sessions.remove(id));
 
   // Startup + stored data.
-  ipcMain.handle(Channel.GetPrefs, () => browser.getPrefs());
-  ipcMain.on(Channel.SetPrefs, (_e, p: Partial<Prefs>) => browser.setPrefs(p ?? {}));
-  ipcMain.handle(Channel.ExportData, () => exportData(mw, browser));
-  ipcMain.handle(Channel.ImportData, () => importData(mw, browser));
+  handle(Channel.GetPrefs, () => browser.getPrefs());
+  on(Channel.SetPrefs, (_e, p: Partial<Prefs>) => browser.setPrefs(p ?? {}));
+  handle(Channel.ExportData, () => exportData(browser));
+  handle(Channel.ImportData, () => importData(browser));
   // Cookies / cache belong to a profile: act on the one on screen.
-  ipcMain.handle(Channel.ClearCookies, () => browser.currentSession().clearStorageData({ storages: ['cookies'] }));
-  ipcMain.handle(Channel.ClearCache, () => browser.currentSession().clearCache());
-  ipcMain.handle(Channel.GetDataDir, () => app.getPath('userData'));
+  handle(Channel.ClearCookies, () => browser.currentSession().clearStorageData({ storages: ['cookies'] }));
+  handle(Channel.ClearCache, () => browser.currentSession().clearCache());
+  handle(Channel.GetDataDir, () => app.getPath('userData'));
 
   // Profiles.
-  ipcMain.handle(Channel.GetProfiles, () => browser.profilesState());
-  ipcMain.handle(Channel.CreateProfile, (_e, p: { name: string; color: string }) =>
+  handle(Channel.GetProfiles, () => browser.profilesState());
+  handle(Channel.CreateProfile, (_e, p: { name: string; color: string }) =>
     browser.createProfile(String(p?.name ?? ''), String(p?.color ?? '')),
   );
-  ipcMain.on(Channel.UpdateProfile, (_e, p: { id: string; name?: string; color?: string }) =>
+  on(Channel.UpdateProfile, (_e, p: { id: string; name?: string; color?: string }) =>
     browser.updateProfile(String(p.id), { name: p.name, color: p.color }),
   );
-  ipcMain.handle(Channel.RemoveProfile, (_e, id: string) => browser.removeProfile(String(id)));
-  ipcMain.on(Channel.NewTabInProfile, (_e, id: string) => browser.newTabInProfile(String(id)));
-  ipcMain.on(Channel.ShowProfileMenu, () => browser.showProfileMenu());
+  handle(Channel.RemoveProfile, (_e, id: string) => browser.removeProfile(String(id)));
+  on(Channel.NewTabInProfile, (_e, id: string) => browser.newTabInProfile(String(id)));
+  on(Channel.ShowProfileMenu, () => browser.showProfileMenu());
 
   // Downloads.
-  ipcMain.handle(Channel.GetDownloads, () => browser.downloads.list());
-  ipcMain.on(Channel.DownloadCommand, (_e, p: { id: string; action: DownloadAction }) =>
+  handle(Channel.GetDownloads, () => browser.downloads.list());
+  on(Channel.DownloadCommand, (_e, p: { id: string; action: DownloadAction }) =>
     browser.downloads.command(String(p.id), p.action),
   );
-  ipcMain.on(Channel.ClearDownloads, () => browser.downloads.clear());
-  ipcMain.handle(Channel.ChooseDownloadDir, async () => {
-    const r = await dialog.showOpenDialog(mw.win, { title: 'Download folder', properties: ['openDirectory', 'createDirectory'] });
+  on(Channel.ClearDownloads, () => browser.downloads.clear());
+  handle(Channel.ChooseDownloadDir, async () => {
+    const r = await dialog.showOpenDialog(mw().win, { title: 'Download folder', properties: ['openDirectory', 'createDirectory'] });
     return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
   });
-  ipcMain.on(Channel.SetDownloadPriority, (_e, p: { id: string; priority: DownloadPriority }) =>
+  on(Channel.SetDownloadPriority, (_e, p: { id: string; priority: DownloadPriority }) =>
     browser.downloads.setPriority(String(p.id), p.priority),
   );
-  ipcMain.handle(Channel.AddDownload, (_e, url: string) => browser.addDownload(String(url ?? '')));
-  ipcMain.on(Channel.OpenDownloadsFolder, () => browser.downloads.openFolder());
-  ipcMain.on(Channel.PauseAllDownloads, () => browser.downloads.pauseAll());
-  ipcMain.on(Channel.ResumeAllDownloads, () => browser.downloads.resumeAll());
+  handle(Channel.AddDownload, (_e, url: string) => browser.addDownload(String(url ?? '')));
+  on(Channel.OpenDownloadsFolder, () => browser.downloads.openFolder());
+  on(Channel.PauseAllDownloads, () => browser.downloads.pauseAll());
+  on(Channel.ResumeAllDownloads, () => browser.downloads.resumeAll());
 
   // Save for offline + video tools.
   const whats: OfflineWhat[] = ['page+video', 'video', 'page', 'playlist'];
-  ipcMain.on(Channel.ShowOfflineMenu, () => browser.showOfflineMenu());
-  ipcMain.on(Channel.SaveOffline, (_e, what: OfflineWhat) => {
+  on(Channel.ShowOfflineMenu, () => browser.showOfflineMenu());
+  on(Channel.SaveOffline, (_e, what: OfflineWhat) => {
     if (whats.includes(what)) browser.saveOffline(what);
   });
-  ipcMain.handle(Channel.GetOffline, () => browser.offline.list());
-  ipcMain.on(Channel.OfflineCommand, (_e, p: { id: string; action: OfflineAction }) =>
+  handle(Channel.GetOffline, () => browser.offline.list());
+  on(Channel.OfflineCommand, (_e, p: { id: string; action: OfflineAction }) =>
     browser.offline.command(String(p.id), p.action),
   );
-  ipcMain.on(Channel.ClearOffline, () => browser.offline.clear());
-  ipcMain.handle(Channel.GetVideoTools, () => browser.videoTools.getState());
-  ipcMain.on(Channel.InstallVideoTools, () => void browser.videoTools.install().catch(() => {})); // errors land in the state
+  on(Channel.ClearOffline, () => browser.offline.clear());
+  handle(Channel.GetVideoTools, () => browser.videoTools.getState());
+  on(Channel.InstallVideoTools, () => void browser.videoTools.install().catch(() => {})); // errors land in the state
 }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>Command palette</title>
+    <link rel="stylesheet" href="palette.css" />
+  </head>
+  <body>
+    <div class="card" role="dialog" aria-label="Command palette">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+        <input id="q" type="text" spellcheck="false" autocomplete="off" aria-controls="list" />
+        <span id="mode" class="mode"></span>
+      </div>
+      <div id="list" class="list" role="listbox"></div>
+      <div class="foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close <span id="hint"></span></div>
+    </div>
+    <script src="palette.js"></script>
+  </body>
+</html>

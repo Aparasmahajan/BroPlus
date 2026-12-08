@@ -1,17 +1,22 @@
-import { BrowserWindow, nativeTheme } from 'electron';
+import { BrowserWindow, nativeTheme, type Rectangle } from 'electron';
 import { Event } from '../shared/ipc-contract';
 
 export const OPACITY_MIN = 0.2; // never let the user fade the window fully away
 export const OPACITY_MAX = 1.0;
 export const OPACITY_STEP = 0.05;
 export const CHROME_H = 84; // height of the top chrome (tab strip + toolbar)
+// Side columns the chrome UI draws (keep in sync with styles.css: --vtabs-w, --rail-w).
+export const VTABS_W = 240; // vertical tabs column (left)
+export const RAIL_W = 44;   // sidebar panel icons (right)
+export const PANEL_W = 420; // an open web panel, between the tabs and the rail
 
 /**
- * Owns the single top-level BrowserWindow and its native capabilities:
- * screen-share invisibility (setContentProtection), opacity (setOpacity),
- * overlay mode, the boss key and full screen. The chrome UI, the tab views, the
- * overlays and every plugin panel are layered inside this one native window
- * (see browser.ts), so the flags cover everything on screen at once.
+ * One top-level BrowserWindow and its native capabilities: screen-share
+ * invisibility (setContentProtection), opacity (setOpacity), overlay mode, the
+ * boss key and full screen. The chrome UI, the tab views, the overlays and every
+ * plugin panel are layered inside the native window (see browser.ts), so the
+ * flags cover everything on screen at once. Bro can have several of these (a tab
+ * dragged out of the strip opens one).
  *
  * Screen-share hiding and opacity are switched on/driven by their PLUGINS
  * (overlay-hiding, opacity). A build without them never turns them on, so the
@@ -26,10 +31,11 @@ export class MainWindow {
   private captureHidden = false; // the overlay-hiding plugin turns it on at boot
   private overlayMode = false;
 
-  constructor() {
+  constructor(bounds?: Partial<Rectangle>) {
     this.win = new BrowserWindow({
       width: 1280,
       height: 820,
+      ...bounds,
       minWidth: 720,
       minHeight: 480,
       show: false,
@@ -77,9 +83,11 @@ export class MainWindow {
   }
 
   private applyCaptureHidden(): void {
-    // One call, two OSes:
+    // One call, per OS:
     //   Windows → SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)
     //   macOS   → NSWindow.sharingType = NSWindowSharingNone
+    //   Linux   → no-op (Chromium doesn't implement content protection there;
+    //             Settings says so). Harmless to call, so no platform guard.
     this.win.setContentProtection(this.captureHidden);
   }
 

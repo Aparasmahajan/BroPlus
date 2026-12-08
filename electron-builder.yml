@@ -2,6 +2,7 @@
 #   npm run dist        # current OS
 #   npm run dist:win    # Windows NSIS installer + portable .exe
 #   npm run dist:mac    # macOS .dmg + .zip  (must run on a Mac)
+#   npm run dist:linux  # Linux AppImage (any distro) + .deb (Debian/Ubuntu/Kali/Mint)
 #
 # NOTE: packaging downloads toolchain binaries (app-builder, winCodeSign, nsis,
 # notarytool) from GitHub on first run. On a network that blocks those, run the
@@ -19,6 +20,17 @@ directories:
 files:
   - dist/**/*
   - package.json
+
+# Linux screen-share helpers (Python + shell): the clean-share mirror and the
+# Wayland ScreenCast portal (scripts/linux/cleancast) plus the Xephyr stage
+# (scripts/linux/bro-stage.sh). Staged next to the app so they're reachable at
+# process.resourcesPath/scripts/linux. Tiny text files; inert on Windows/macOS.
+extraResources:
+  - from: scripts/linux
+    to: scripts/linux
+    filter:
+      - '**/*.py'
+      - '**/*.sh'
 
 # Electron is castlabs' build with Widevine (Netflix & other DRM video). Package the binary that
 # npm installed instead of downloading upstream Electron, then VMP-sign it for production.
@@ -76,6 +88,70 @@ mac:
 
 dmg:
   artifactName: ${productName}-${version}-${arch}.dmg
+
+# ---- Linux ---------------------------------------------------------------
+# AppImage: portable across distributions (chmod +x and run, no install).
+# deb: a real install like Brave's — /opt/Bro, a `bro-browser` command in
+# /usr/bin, an app-menu entry with icon, and registration as a web browser so it
+# can be picked as the system default (xdg-settings set default-web-browser
+# bro-browser.desktop). Install: sudo apt install ./release/bro-browser_<ver>_amd64.deb
+linux:
+  icon: build/icon.png
+  category: Network;WebBrowser
+  maintainer: Paras Mahajan <aparasmahajan@gmail.com>
+  vendor: Mahajan
+  synopsis: Fast, privacy browser with window opacity and overlay mode
+  description: >-
+    Bro is a fast, privacy-focused browser with per-window opacity, a
+    click-through overlay mode and clean-share tools for hiding it from screen
+    capture on Linux.
+  # Registers Bro as a handler for web pages and http(s) links. `%U` (set by
+  # electron-builder when mimeTypes is present) hands the URLs to the app.
+  mimeTypes:
+    - text/html
+    - application/xhtml+xml
+    - x-scheme-handler/http
+    - x-scheme-handler/https
+  desktop:
+    Name: Bro
+    GenericName: Web Browser
+    Keywords: browser;web;internet;privacy;
+    StartupNotify: 'true'
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+
+appImage:
+  artifactName: ${productName}-${version}-${arch}.AppImage
+
+deb:
+  artifactName: ${name}_${version}_${arch}.deb
+  priority: optional
+  # electron-builder's default runtime deps, plus what the Linux clean-share /
+  # screenshot-guard helpers use (python3 + GTK bindings, xprop, wmctrl).
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+  recommends:
+    - python3
+    - python3-gi
+    - x11-utils
+    - wmctrl
+  # Optional: Wayland portal and the Xephyr stage (see docs/LINUX.md).
+  fpm:
+    - --deb-suggests=gstreamer1.0-pipewire
+    - --deb-suggests=xserver-xephyr
+    - --deb-suggests=xdotool
+    - --deb-suggests=xclip
 
 # ---- Auto-update ---------------------------------------------------------
 # electron-updater reads this. Replace with your real release host before

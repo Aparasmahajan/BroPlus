@@ -3,7 +3,7 @@
 // the privileged `window.bro` bridge. Rows owned by a PLUGIN (screen-share
 // hiding, ad blocking, opacity) appear only when that plugin is in the build and
 // talk to it over the generic plugin bus.
-import { PROFILE_COLORS, type AdblockStats, type PluginInfo, type Prefs, type ProfilesState, type SearchConfig, type SearchEngine, type VideoToolsState } from '../shared/ipc-contract';
+import { PROFILE_COLORS, type AdblockStats, type CleanShareState, type PluginInfo, type Prefs, type ProfilesState, type SearchConfig, type SearchEngine, type VideoToolsState } from '../shared/ipc-contract';
 import { codeToKey, formatAccel, isValidBinding, toAccelerator } from '../shared/keys';
 import { DEFAULT_SEARCH, engineProblem } from '../shared/search';
 import {
@@ -41,6 +41,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 const isMac = bro.platform === 'darwin';
+const isLinux = bro.platform === 'linux';
 document.body.classList.add(isMac ? 'is-mac' : 'is-win');
 
 function flash(el: HTMLElement, text: string, kind: 'ok' | 'err' = 'ok'): void {
@@ -134,6 +135,13 @@ const captureDetail = $('capture-detail');
 function renderCapture(hidden: boolean): void {
   pill.setAttribute('aria-checked', String(hidden));
   captureText.textContent = hidden ? 'ON' : 'OFF';
+  if (isLinux) {
+    // Chromium's setContentProtection is a no-op on Linux, so this window stays
+    // visible to screen capture regardless of the toggle. Point the user at the
+    // clean-share workaround below instead of claiming a protection that isn't there.
+    captureDetail.textContent = 'Not supported on Linux — use Clean screen share below';
+    return;
+  }
   captureDetail.textContent = hidden
     ? isMac
       ? 'NSWindowSharingNone — excluded from macOS capture'
@@ -150,6 +158,32 @@ function wireCapture(): void {
   bro.plugin.on<boolean>('overlay:changed', renderCapture);
   void bro.plugin.invoke<boolean>('overlay:get').then(renderCapture);
 }
+
+// --- Clean screen share (Linux/X11 only) ----------------------------------
+const cleanRow = $('clean-share-row');
+const cleanNote = $('clean-share-note');
+const cleanPill = $('clean-share-pill');
+const cleanText = $('clean-share-text');
+const cleanDetail = $('clean-share-detail');
+
+function renderCleanShare(s: CleanShareState): void {
+  // Linux-only feature: the row/note stay hidden everywhere else.
+  cleanRow.hidden = !s.supported;
+  cleanNote.hidden = !s.supported;
+  if (!s.supported) return;
+  cleanPill.setAttribute('aria-checked', String(s.active));
+  cleanText.textContent = s.active ? 'ON' : 'OFF';
+  cleanDetail.textContent = s.error
+    ? s.error
+    : s.active
+      ? 'Running — share the “Bro Clean Screen” window in your meeting'
+      : 'Off — turn on, then share the “Bro Clean Screen” window';
+  cleanDetail.classList.toggle('err', !!s.error);
+}
+
+cleanPill.addEventListener('click', () => bro.runCommand('stealth.cleanShare'));
+bro.onCleanShareChanged(renderCleanShare);
+void bro.getCleanShare().then(renderCleanShare);
 
 // --- Adblock ---------------------------------------------------------------
 const adPill = $('adblock-pill');
@@ -237,7 +271,30 @@ function renderPrefs(p: Prefs): void {
   $<HTMLSelectElement>('vid-quality').value = String(p.videoQuality);
   $('vid-subs').setAttribute('aria-checked', String(p.videoSubtitles));
   $('vid-subs-text').textContent = p.videoSubtitles ? 'ON' : 'OFF';
+  // Tabs and sidebar.
+  $('vtabs-pill').setAttribute('aria-checked', String(p.verticalTabs));
+  $('vtabs-text').textContent = p.verticalTabs ? 'ON' : 'OFF';
+  $('sidebar-pill').setAttribute('aria-checked', String(p.sidebar));
+  $('sidebar-text').textContent = p.sidebar ? 'ON' : 'OFF';
+  $<HTMLSelectElement>('tab-sleep').value = String(p.tabSleepMinutes);
+  // Linux screenshot guard (the row only shows on Linux).
+  $('shot-guard-row').hidden = !isLinux;
+  $('shot-guard-pill').setAttribute('aria-checked', String(p.screenshotGuard));
+  $('shot-guard-text').textContent = p.screenshotGuard ? 'ON' : 'OFF';
+  $('shot-guard-detail').textContent = p.screenshotGuard
+    ? 'On — Bro hides itself while a screenshot tool is capturing'
+    : 'Off — screenshot tools capture Bro like any window';
 }
+$('vtabs-pill').addEventListener('click', () =>
+  bro.setPrefs({ verticalTabs: $('vtabs-pill').getAttribute('aria-checked') !== 'true' }),
+);
+$('sidebar-pill').addEventListener('click', () =>
+  bro.setPrefs({ sidebar: $('sidebar-pill').getAttribute('aria-checked') !== 'true' }),
+);
+$('tab-sleep').addEventListener('change', () => bro.setPrefs({ tabSleepMinutes: Number($<HTMLSelectElement>('tab-sleep').value) }));
+$('shot-guard-pill').addEventListener('click', () =>
+  bro.setPrefs({ screenshotGuard: $('shot-guard-pill').getAttribute('aria-checked') !== 'true' }),
+);
 $('vid-quality').addEventListener('change', () => bro.setPrefs({ videoQuality: Number($<HTMLSelectElement>('vid-quality').value) }));
 $('vid-subs').addEventListener('click', () =>
   bro.setPrefs({ videoSubtitles: $('vid-subs').getAttribute('aria-checked') !== 'true' }),

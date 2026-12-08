@@ -12,6 +12,7 @@
 // Hotkey: the rebindable `stealth.toggleCapture` command (default
 // Ctrl/Cmd+Shift+H, Settings → Keyboard shortcuts) — it exists only in builds
 // that include this plugin (see shared/shortcuts.ts).
+import { BrowserWindow } from 'electron';
 import type { BroPlugin, MainContext } from '../../core/plugin';
 
 const plugin: BroPlugin = {
@@ -24,8 +25,12 @@ const plugin: BroPlugin = {
 
   registerMain(ctx: MainContext): void {
     // Default ON when this plugin ships — the whole point of Bro_plus. Applied
-    // before the window is first shown, so not one frame is capturable.
-    ctx.onWindow(() => ctx.setCaptureHidden(true));
+    // before the window is first shown, so not one frame is capturable. Only the
+    // first window takes the default: windows opened later (Ctrl+N, a tab dragged
+    // out) inherit the current state, so turning it off sticks across windows.
+    ctx.onWindow(() => {
+      if (BrowserWindow.getAllWindows().length <= 1) ctx.setCaptureHidden(true);
+    });
 
     ctx.ipc.handle('overlay:get', () => ctx.getCaptureHidden());
     ctx.ipc.on('overlay:set', (_e, hidden: boolean) => ctx.setCaptureHidden(!!hidden));

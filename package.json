@@ -15,9 +15,11 @@
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win",
-    "dist:mac": "npm run build && electron-builder --mac"
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux"
   },
   "devDependencies": {
+    "@mozilla/readability": "^0.6.0",
     "@types/node": "^22.7.0",
     "electron": "https://github.com/castlabs/electron-releases/archive/refs/tags/v44.5.1%2Bwvcus.tar.gz",
     "electron-builder": "^25.1.8",
@@ -40,5 +42,8 @@
   "overrides": {
     "webrtc-polyfill": "file:./stubs/webrtc-polyfill"
   },
-  "comment:deps": "Browser deps come from Bro (castlabs Electron = Electron + Widevine, Ghostery adblock, Chrome extensions + Web Store, WebTorrent, electron-updater). Install with `npm install --install-links` so the webrtc-polyfill stub is copied, not linked. better-sqlite3 (proxy history) is still a future dep — it needs node-gyp/MSVC; JSONL history is the fallback. quickjs-emscripten = the API client's script sandbox (WebAssembly, no native build); yaml = OpenAPI YAML import."
+  "comment:deps": "Browser deps come from Bro (castlabs Electron = Electron + Widevine, Ghostery adblock, Chrome extensions + Web Store, WebTorrent, electron-updater). Install with `npm install --install-links` so the webrtc-polyfill stub is copied, not linked. better-sqlite3 (proxy history) is still a future dep — it needs node-gyp/MSVC; JSONL history is the fallback. quickjs-emscripten = the API client's script sandbox (WebAssembly, no native build); yaml = OpenAPI YAML import.",
+  "allowScripts": {
+    "electron": true
+  }
 }

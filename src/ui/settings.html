@@ -41,6 +41,7 @@
       <nav class="side-nav" id="side-nav">
         <a href="#privacy"><svg class="ico"><use href="#i-shield" /></svg>Privacy and security</a>
         <a href="#appearance"><svg class="ico"><use href="#i-eye" /></svg>Appearance</a>
+        <a href="#tabs"><svg class="ico"><use href="#i-eye" /></svg>Tabs and sidebar</a>
         <a href="#profiles"><svg class="ico"><use href="#i-user" /></svg>Profiles</a>
         <a href="#startup"><svg class="ico"><use href="#i-power" /></svg>On startup</a>
         <a href="#downloads"><svg class="ico"><use href="#i-download" /></svg>Downloads</a>
@@ -74,6 +75,30 @@
               screen recorders). It does <strong>not</strong> hide from a phone camera or an
               HDMI capture card. Only record or share meetings where you have consent.
             </p>
+            <div class="row" id="clean-share-row" hidden>
+              <div class="row-label">
+                <strong>Clean screen share</strong>
+                <small id="clean-share-detail"></small>
+              </div>
+              <button id="clean-share-pill" class="pill" role="switch" aria-checked="false" aria-label="Clean screen share">
+                <span class="dot"></span><span id="clean-share-text">OFF</span>
+              </button>
+            </div>
+            <p class="note" id="clean-share-note" hidden>
+              On Linux, <code>setContentProtection</code> can't exclude a window from capture.
+              Instead, turn this on and, in your meeting, share the window named
+              <strong>“Bro Clean Screen”</strong> (a window, not “Entire screen”): viewers see your
+              desktop with Bro left out, while you still see Bro normally.
+            </p>
+            <div class="row" id="shot-guard-row" hidden>
+              <div class="row-label">
+                <strong>Hide Bro during screenshots</strong>
+                <small id="shot-guard-detail">Off — screenshot tools capture Bro like any window</small>
+              </div>
+              <button id="shot-guard-pill" class="pill" role="switch" aria-checked="false" aria-label="Hide Bro during screenshots">
+                <span class="dot"></span><span id="shot-guard-text">OFF</span>
+              </button>
+            </div>
             </div>
             <div class="row plugin-off" id="row-adblock">
               <div class="row-label">
@@ -111,6 +136,47 @@
               <button id="overlay-pill" class="pill" role="switch" aria-checked="false" aria-label="Overlay mode">
                 <span class="dot"></span><span id="overlay-text">OFF</span>
               </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="tabs">
+          <h2 class="section-title">Tabs and sidebar</h2>
+          <div class="card">
+            <div class="row">
+              <div class="row-label">
+                <strong>Vertical tabs</strong>
+                <small>Tabs in a column on the left, like Edge and Vivaldi — easier to read with many tabs. Toggle with <span class="kbd-for" data-cmd="tab.verticalTabs"></span>.</small>
+              </div>
+              <button id="vtabs-pill" class="pill" role="switch" aria-checked="false" aria-label="Vertical tabs"><span class="dot"></span><span id="vtabs-text">OFF</span></button>
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <strong>Sidebar web panels</strong>
+                <small>Sites like WhatsApp or ChatGPT docked at the right edge, open beside any tab (Opera / Vivaldi). Click <strong>+</strong> in the sidebar to add the site you're on; right-click a panel to remove it.</small>
+              </div>
+              <button id="sidebar-pill" class="pill" role="switch" aria-checked="true" aria-label="Sidebar web panels"><span class="dot"></span><span id="sidebar-text">ON</span></button>
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <strong>Put inactive tabs to sleep</strong>
+                <small>Frees memory from tabs you haven't looked at for a while (Edge's sleeping tabs). They reload, with their back/forward history, when you click them. Pinned tabs and tabs playing sound stay awake.</small>
+              </div>
+              <select id="tab-sleep" class="select" aria-label="Put inactive tabs to sleep after">
+                <option value="0">Never</option>
+                <option value="5">After 5 minutes</option>
+                <option value="15">After 15 minutes</option>
+                <option value="30">After 30 minutes</option>
+                <option value="60">After 1 hour</option>
+                <option value="120">After 2 hours</option>
+                <option value="240">After 4 hours</option>
+              </select>
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <strong>More tab tools</strong>
+                <small>Right-click a tab to pin it, group it, mute it or open it in split view. Search tabs with <span class="kbd-for" data-cmd="tab.search"></span>; run any command with <span class="kbd-for" data-cmd="app.palette"></span>; Reader view with <span class="kbd-for" data-cmd="page.reader"></span>; float a video with <span class="kbd-for" data-cmd="page.pip"></span>.</small>
+              </div>
             </div>
           </div>
         </section>

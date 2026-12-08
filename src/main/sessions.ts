@@ -2,9 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { JsonStore } from './store';
 import { Event, type SavedSession, type SessionTab } from '../shared/ipc-contract';
 
-export interface LastSession {
+export interface WindowTabs {
   tabs: SessionTab[];
   active: number; // index into tabs
+}
+
+/** The first window's tabs, plus any other windows that were open. */
+export interface LastSession extends WindowTabs {
+  windows?: WindowTabs[];
 }
 
 /**

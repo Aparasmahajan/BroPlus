@@ -7,6 +7,8 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 exports.default = async function afterPack(context) {
+  // VMP exists only for Windows and macOS; Linux Widevine has no VMP signature to add.
+  if (context.electronPlatformName === 'linux') return;
   if (process.env.BRO_SKIP_VMP === '1') {
     console.warn('  • BRO_SKIP_VMP=1: package is NOT VMP-signed, Netflix will not play in it');
     return;
