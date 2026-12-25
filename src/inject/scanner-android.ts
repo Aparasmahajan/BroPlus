@@ -8,6 +8,7 @@
 //               AndroidScan.onFindings(json)     — the current findings, on every change
 //               AndroidScan.onProgress(json)      — crawl progress {running,done,queued,current}
 import { ScanEngine, type FetchResult } from '../plugins/scanner/engine';
+import { exploitGuidance } from '../plugins/scanner/exploit';
 
 declare global {
   interface Window {
@@ -45,7 +46,9 @@ const fetchUrl = (url: string): Promise<FetchResult> =>
   });
 
 const engine = new ScanEngine(fetchUrl);
-engine.onUpdate = () => bridge.onFindings(JSON.stringify(engine.list()));
+// Each finding carries its "how to confirm / exploit + fix" note, so the native UI needs no extra call.
+const enriched = () => engine.list().map((f) => ({ ...f, exploit: exploitGuidance(f.check) }));
+engine.onUpdate = () => bridge.onFindings(JSON.stringify(enriched()));
 engine.onCrawl = (p) => bridge.onProgress(JSON.stringify(p));
 
 // The API Kotlin calls via evaluateJavascript. Async methods return a Promise; Kotlin awaits the
@@ -58,7 +61,9 @@ window.BroScan = {
   scan: (url: string) => engine.scan(url),
   crawl: (url: string, maxPages: number, maxDepth: number) => engine.crawl(url, { maxPages, maxDepth }),
   probe: (url: string) => engine.probe(url),
+  // Passive check of a URL the in-app browser requested (scope-gated, no payloads).
+  observe: (url: string) => engine.observeUrl(url),
   stopCrawl: () => engine.stopCrawl(),
   clear: () => engine.clear(),
-  list: () => JSON.stringify(engine.list()),
+  list: () => JSON.stringify(enriched()),
 };

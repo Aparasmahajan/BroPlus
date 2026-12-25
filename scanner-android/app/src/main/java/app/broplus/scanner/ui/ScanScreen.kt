@@ -1,6 +1,7 @@
 package app.broplus.scanner.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -103,8 +104,10 @@ private fun run(state: ScanState, scope: String, host: ScanEngineHost, start: ()
 
 @Composable
 private fun FindingRow(f: Finding) {
+    var expanded by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxWidth().background(Color(0xFF151A21), RoundedCornerShape(8.dp)).padding(10.dp),
+        Modifier.fillMaxWidth().background(Color(0xFF151A21), RoundedCornerShape(8.dp))
+            .clickable { expanded = !expanded }.padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -113,11 +116,20 @@ private fun FindingRow(f: Finding) {
                 f.severity.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg,
                 modifier = Modifier.background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 1.dp),
             )
-            Text(f.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(f.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         }
         Text(f.url, fontSize = 11.sp, color = Color(0xFF8AA2B2), maxLines = 1, overflow = TextOverflow.Ellipsis)
         f.evidence?.let { Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFB9C2CF)) }
         Text(f.remediation, fontSize = 12.sp, color = Color(0xFF9AA4B2))
+        if (expanded && !f.exploit.isNullOrEmpty()) {
+            Text(
+                "How to confirm & exploit (authorized testing only)", fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, color = Color(0xFFFFB3BD),
+            )
+            Text(f.exploit, fontSize = 12.sp, color = Color(0xFFCBD3DE))
+        } else if (!f.exploit.isNullOrEmpty()) {
+            Text("Tap for how to confirm & exploit…", fontSize = 11.sp, color = Color(0xFF6E7A88))
+        }
     }
 }
 

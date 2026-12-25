@@ -153,6 +153,7 @@ export class ScanEngine {
   private baseline: Finding[] | null = null;
   private crawling = false;
   private stopFlag = false;
+  private observed = new Set<string>();
   /** Hosts to scan; empty = any host. Mirrors the proxy's scope. */
   scope: string[] = [];
 
@@ -342,6 +343,30 @@ export class ScanEngine {
     return this.crawling;
   }
 
+  /**
+   * Passively check one URL seen while browsing (Android: a request the in-app browser made). Scope-
+   * gated only, like the desktop proxy's passive pass — no active payloads, so no authorization gate.
+   * Each URL is fetched and checked once; a script URL gets the library check, a page the full passive
+   * set. Returns how many new findings it added.
+   */
+  async observeUrl(url: string): Promise<{ added: number }> {
+    const host = safeHost(url);
+    if (!host || !this.inScope(host)) return { added: 0 };
+    const norm = url.split('#')[0];
+    if (this.observed.has(norm)) return { added: 0 };
+    this.observed.add(norm);
+    let res: FetchResult;
+    try {
+      res = await this.fetchUrl(url);
+    } catch {
+      return { added: 0 };
+    }
+    const contentType = res.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1];
+    if (looksLikeJs(url, contentType)) return { added: this.checkScript(url, res) };
+    const target = targetOf(url, res);
+    return { added: target ? this.checkPage(target) : 0 };
+  }
+
   /** Traffic the proxy captured while you browsed: check in-scope responses passively. */
   observe(ex: HttpExchange): void {
     if (!ex.response) return;
@@ -389,6 +414,7 @@ export class ScanEngine {
 
   clear(): void {
     this.findings = [];
+    this.observed.clear();
     this.onUpdate();
   }
 

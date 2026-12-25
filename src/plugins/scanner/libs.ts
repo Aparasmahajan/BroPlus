@@ -74,6 +74,40 @@ const LIBS: LibDef[] = [
     content: [/Handlebars[\s\S]{0,40}?v?(\d+\.\d+\.\d+)/],
     vulnerabilities: [{ below: '4.7.7', severity: 'high', ids: ['CVE-2019-20920', 'CVE-2019-19919'] }],
   },
+  // --- widened from the retire.js community repository (https://retirejs.github.io) ---
+  {
+    name: 'jQuery UI',
+    uri: [/jquery[.-]ui[.-]?v?(\d+\.\d+\.\d+)(?:\.min)?\.js/i],
+    content: [/jQuery UI[\s-]+v?(\d+\.\d+\.\d+)/i],
+    vulnerabilities: [
+      { below: '1.12.0', severity: 'medium', ids: ['CVE-2016-7103'] },
+      { below: '1.13.2', severity: 'medium', ids: ['CVE-2022-31160'] },
+    ],
+  },
+  {
+    name: 'Underscore.js',
+    uri: [/underscore[.-]?v?(\d+\.\d+\.\d+)(?:\.min)?\.js/i],
+    content: [/Underscore\.js (\d+\.\d+\.\d+)/],
+    vulnerabilities: [{ below: '1.12.1', severity: 'high', ids: ['CVE-2021-23358'] }],
+  },
+  {
+    name: 'Axios',
+    uri: [/axios[.-]?v?(\d+\.\d+\.\d+)(?:\.min)?\.js/i],
+    content: [/axios[\s\S]{0,40}?v?(\d+\.\d+\.\d+)/i],
+    vulnerabilities: [
+      { below: '0.21.2', severity: 'medium', ids: ['CVE-2021-3749'] },
+      { below: '1.6.0', severity: 'medium', ids: ['CVE-2023-45857'] },
+    ],
+  },
+  {
+    name: 'DOMPurify',
+    uri: [/(?:dom)?purify[.-]?v?(\d+\.\d+\.\d+)(?:\.min)?\.js/i],
+    content: [/DOMPurify[\s\S]{0,40}?(\d+\.\d+\.\d+)/],
+    vulnerabilities: [
+      { below: '2.5.4', severity: 'medium', ids: ['CVE-2024-45801'] },
+      { atOrAbove: '3.0.0', below: '3.1.3', severity: 'medium', ids: ['CVE-2024-45801'] },
+    ],
+  },
 ];
 
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2, info: 3 };

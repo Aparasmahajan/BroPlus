@@ -47,6 +47,9 @@ class ScanEngineHost(
     fun stopCrawl() = eval("window.BroScan.stopCrawl()")
     fun scan(url: String) = run("scan", "window.BroScan.scan(${q(url)})")
     fun probe(url: String) = run("probe", "window.BroScan.probe(${q(url)})")
+
+    /** Passively check a URL the in-app browser requested (scope-gated; findings stream via onFindings). */
+    fun observe(url: String) = eval("window.BroScan.observe(${q(url)})")
     fun crawl(url: String, maxPages: Int, maxDepth: Int) = run("crawl", "window.BroScan.crawl(${q(url)}, $maxPages, $maxDepth)")
 
     /** Call a Promise-returning engine method and relay its resolution to onResult(op, json). */

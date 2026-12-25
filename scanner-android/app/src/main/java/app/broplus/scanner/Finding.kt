@@ -12,4 +12,6 @@ data class Finding(
     val url: String,
     val evidence: String? = null,
     val remediation: String,
+    /** How to confirm / exploit it in authorized testing, and the fix — filled in by the engine. */
+    val exploit: String? = null,
 )
