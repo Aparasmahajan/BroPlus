@@ -96,7 +96,7 @@ Use a fresh config dir per suite (the suites assume a fresh launch).
 | `offline-suite.mjs` | Save for offline: page + video, conversion, pause/resume, multi-video, guarded HLS/DRM; optional real YouTube |
 | `sync-limits-suite.mjs` | Phone sync (pairing, both directions, removal, off = no port), ads allowed per site, speed limit, download hours, continue with a new link |
 | `proxy-suite.mjs` | Proxy in the app: capture (localhost too), only its own certificates trusted, intercept queue, Repeater, stop |
-| `scan-suite.mjs` | Scanner: authorization gate, planted-issue scan, passive capture via the proxy, panel + export |
+| `scan-suite.mjs` | Scanner: authorization gate, planted-issue scan, outdated-library detection, baseline/diff, scoped crawl, passive capture via the proxy, panel + export |
 | `plugin-seams-suite.mjs` | Plugin seams. `full`: mode switch built from surfaces, API/Proxy panels shown/hidden, activating or opening a tab returns to Browse, shield + Settings rows. `browser-only`: no mode switch, `setMode` can't reach a missing plugin, no shield / adblock row / `adblock:*` handler / adblock preload; overlay + opacity still work |
 
 Unit tests (no app needed): `npm test` (bundles `tests/unit/*.test.ts`, then runs them with `node --test`).

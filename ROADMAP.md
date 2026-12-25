@@ -31,8 +31,9 @@ Legend: ✅ done · 🟡 partial · ◻ to do.
   de-duplicate and export as JSON / Markdown / HTML for the paper. Active requests are gated on
   an explicit per-host authorization. Outdated-JS-library detection (retire.js-style signatures,
   curated starter DB) and scan-to-scan comparison (set a baseline, diff vs a later scan, export a
-  unified diff) are in. ◻ remaining: a crawler, optional nuclei templates, then active probes
-  (XSS/SQLi/redirect) behind the gate.
+  unified diff) are in. A crawler walks an authorized, in-scope site from a start URL (page/depth
+  caps, robots.txt, a polite delay, Stop), checking each page and its scripts. ◻ remaining: optional
+  nuclei templates, then active probes (XSS/SQLi/redirect) behind the gate.
 - **Phase 0 Foundation** — ✅ done (browser + plugin host + build-time selection).
 - **Postman feature set** — ✅ done (2026-10-15): see PLUGINS.md → api-client. ◻ remaining: pm.sendRequest, CryptoJS/xml2Json in scripts, Digest/AWS/NTLM auth, OAuth 2 auth-code + PKCE (needs a browser hop), WebSocket/gRPC requests, mock servers, drag-and-drop reorder in the tree.
 - **Phase 1 API client** — ✅ done (builder, params/headers/auth/body, `{{vars}}`,

@@ -17,7 +17,9 @@ const checks = async () => new Set((await state()).findings.map((f) => f.check))
 
 // A site with planted problems: no security headers, an unflagged cookie, a leaky error, a versioned
 // Server, and a page that loads an outdated jQuery.
+const hits = [];
 const srv = createServer((q, s) => {
+  hits.push(q.url);
   if (q.url.startsWith('/jquery-1.8.3')) {
     s.setHeader('content-type', 'application/javascript');
     return s.end('/*! jQuery v1.8.3 */ (function(){})();');
@@ -29,8 +31,14 @@ const srv = createServer((q, s) => {
   s.setHeader('server', 'nginx/1.18.0');
   s.setHeader('set-cookie', 'sid=abc123; Path=/');
   s.setHeader('content-type', 'text/html');
+  if (q.url === '/robots.txt') { s.setHeader('content-type', 'text/plain'); return s.end('User-agent: *\nDisallow: /secret'); }
   if (q.url.startsWith('/libs')) return s.end('<title>libs</title><script src="/jquery-1.8.3.min.js"></script>');
   if (q.url.startsWith('/bs')) return s.end('<title>bs</title><script src="/bootstrap-3.3.7.min.js"></script>');
+  // A little linked site for the crawler: hub → two pages, one off-host link and one robots-disallowed.
+  if (q.url.startsWith('/hub')) return s.end(`<title>hub</title><a href="/sub1">1</a><a href="/sub2">2</a><a href="/secret/x">s</a><a href="https://off.example/x">o</a>`);
+  if (q.url.startsWith('/sub1')) return s.end('<title>sub1</title><script src="/jquery-1.8.3.min.js"></script>');
+  if (q.url.startsWith('/sub2')) return s.end('<title>sub2</title>a page');
+  if (q.url.startsWith('/secret')) return s.end('<title>secret</title>should not be crawled');
   s.end(`<title>planted</title>You have an error in your SQL syntax; check the manual for MySQL near '${q.url}'`);
 });
 const port = await new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv.address().port)));
@@ -116,6 +124,16 @@ rmSync(dout, { force: true });
 
 await C(`bro.setMode('scan')`); // back to the panel (browsing above left us on Browse)
 check('the panel shows the “since baseline” line with a new count', await waitFor(() => P(`(() => { const c = document.getElementById('changes'); return !c.hidden && /[1-9]/.test(c.querySelector('.sc-change-new')?.textContent || ''); })()`), 8000));
+
+// --- crawl: follow the start host's links, within the gate and robots.txt ---
+send('scan:clear');
+await waitFor(async () => (await state()).findings.length === 0, 4000);
+hits.length = 0;
+const crawl = await inv('scan:crawl', { url: `${url}hub`, maxPages: 20, maxDepth: 1 });
+check('a crawl visits the hub and its two linked pages', 'pages' in crawl && crawl.pages === 3, JSON.stringify(crawl));
+check('…staying on-host and obeying robots.txt (off-host + /secret skipped)', !hits.some((h) => h.startsWith('/secret')) && !hits.includes('/off'), hits.join(','));
+check('…and collects findings from the crawled pages (jQuery on sub1)', (await state()).findings.some((f) => f.check === 'vulnerable-library' && f.title.includes('jQuery')));
+check('a crawl of an unauthorized host is refused', 'error' in (await inv('scan:crawl', { url: 'http://unauthorized.example/' })));
 
 srv.close();
 done();

@@ -37,6 +37,82 @@ export function scriptSources(pageUrl: string, body: string): string[] {
 const looksLikeJs = (url: string, contentType?: string): boolean =>
   /javascript|ecmascript/i.test(contentType ?? '') || /\.m?js(\?|$)/i.test(url);
 
+/** The href of every <a> in an HTML body, resolved against the page URL, fragments dropped. */
+export function pageLinks(pageUrl: string, body: string): string[] {
+  const out = new Set<string>();
+  const re = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body))) {
+    const raw = m[1].trim();
+    if (!raw || raw.startsWith('#') || /^(?:mailto|tel|javascript|data):/i.test(raw)) continue;
+    try {
+      const u = new URL(raw, pageUrl);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+      u.hash = '';
+      out.add(u.href);
+    } catch {
+      /* skip a malformed href */
+    }
+  }
+  return [...out];
+}
+
+/** A tiny robots.txt reader: the Disallow prefixes that apply to everyone (User-agent: *). */
+export function parseRobots(text: string): { disallow: string[] } {
+  const disallow: string[] = [];
+  let applies = false;
+  for (const line of text.split('\n')) {
+    const clean = line.replace(/#.*/, '').trim();
+    const m = /^(user-agent|disallow)\s*:\s*(.*)$/i.exec(clean);
+    if (!m) continue;
+    if (m[1].toLowerCase() === 'user-agent') applies = m[2].trim() === '*';
+    else if (applies && m[2].trim()) disallow.push(m[2].trim());
+  }
+  return { disallow };
+}
+
+const robotsAllows = (robots: { disallow: string[] } | null, url: string): boolean => {
+  if (!robots) return true;
+  try {
+    const path = new URL(url).pathname;
+    return !robots.disallow.some((d) => path.startsWith(d));
+  } catch {
+    return true;
+  }
+};
+
+/** Drop the fragment so two links to the same page aren't crawled twice. */
+const normalizeUrl = (url: string): string => {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    return u.href;
+  } catch {
+    return url;
+  }
+};
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export interface CrawlOptions {
+  maxPages: number;
+  maxDepth: number;
+  /** Follow links only on the start host (safest). Off also needs each other host authorized + in scope. */
+  sameHostOnly: boolean;
+  respectRobots: boolean;
+  /** Pause between page fetches, to stay polite. */
+  delayMs: number;
+}
+
+export const DEFAULT_CRAWL: CrawlOptions = { maxPages: 25, maxDepth: 2, sameHostOnly: true, respectRobots: true, delayMs: 150 };
+
+export interface CrawlProgress {
+  running: boolean;
+  done: number;
+  queued: number;
+  current: string;
+}
+
 export function safeHost(url: string): string {
   try {
     return new URL(url).host;
@@ -60,10 +136,13 @@ export class ScanEngine {
   private findings: Finding[] = [];
   private authorized = new Set<string>();
   private baseline: Finding[] | null = null;
+  private crawling = false;
+  private stopFlag = false;
   /** Hosts to scan; empty = any host. Mirrors the proxy's scope. */
   scope: string[] = [];
 
   onUpdate: () => void = () => {};
+  onCrawl: (p: CrawlProgress) => void = () => {};
 
   /** `fetchUrl` is injected so the engine stays free of Electron (ride the user's session in main.ts). */
   constructor(private fetchUrl: (url: string) => Promise<FetchResult>) {}
@@ -107,6 +186,84 @@ export class ScanEngine {
       }
     }
     return { added };
+  }
+
+  /**
+   * Walk an authorized, in-scope site from a start URL, checking each page (and its scripts) as it
+   * goes. Stays within the authorization gate: a link is followed only to a host that is both in
+   * scope and authorized. Polite by default (robots.txt, a small delay, page/depth caps).
+   */
+  async crawl(startUrl: string, options: Partial<CrawlOptions> = {}): Promise<{ pages: number; added: number } | { error: string }> {
+    const opts = { ...DEFAULT_CRAWL, ...options };
+    const startHost = safeHost(startUrl);
+    if (!startHost) return { error: 'That is not a valid http(s) URL.' };
+    if (!this.inScope(startHost)) return { error: `${startHost} is out of scope.` };
+    if (!this.isAuthorized(startHost)) return { error: `Confirm you are authorized to test ${startHost} before crawling it.` };
+    if (this.crawling) return { error: 'A crawl is already running.' };
+
+    this.crawling = true;
+    this.stopFlag = false;
+    let robots: { disallow: string[] } | null = null;
+    if (opts.respectRobots) {
+      try {
+        const r = await this.fetchUrl(new URL('/robots.txt', startUrl).href);
+        if (r.status === 200) robots = parseRobots(r.body);
+      } catch {
+        /* no robots.txt — proceed */
+      }
+    }
+
+    const seen = new Set<string>([normalizeUrl(startUrl)]);
+    const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
+    let pages = 0;
+    let added = 0;
+    try {
+      while (queue.length && pages < opts.maxPages && !this.stopFlag) {
+        const { url, depth } = queue.shift()!;
+        this.onCrawl({ running: true, done: pages, queued: queue.length, current: url });
+        let res: FetchResult;
+        try {
+          res = await this.fetchUrl(url);
+        } catch {
+          continue; // a page we couldn't fetch is skipped
+        }
+        pages++;
+        const target = targetOf(url, res);
+        if (!target) continue;
+        added += this.checkPage(target);
+        for (const src of scriptSources(url, res.body)) {
+          try {
+            added += this.checkScript(src, await this.fetchUrl(src));
+          } catch {
+            /* skip an unreachable script */
+          }
+        }
+        if (depth < opts.maxDepth) {
+          for (const link of pageLinks(url, res.body)) {
+            const host = safeHost(link);
+            const allowedHost = opts.sameHostOnly ? host === startHost : this.inScope(host) && this.isAuthorized(host);
+            if (!allowedHost || !robotsAllows(robots, link)) continue;
+            const norm = normalizeUrl(link);
+            if (seen.has(norm) || seen.size > opts.maxPages * 10) continue;
+            seen.add(norm);
+            queue.push({ url: link, depth: depth + 1 });
+          }
+        }
+        if (opts.delayMs && queue.length && !this.stopFlag) await sleep(opts.delayMs);
+      }
+    } finally {
+      this.crawling = false;
+      this.onCrawl({ running: false, done: pages, queued: 0, current: '' });
+    }
+    return { pages, added };
+  }
+
+  stopCrawl(): void {
+    this.stopFlag = true;
+  }
+
+  isCrawling(): boolean {
+    return this.crawling;
   }
 
   /** Traffic the proxy captured while you browsed: check in-scope responses passively. */

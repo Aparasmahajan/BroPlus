@@ -151,3 +151,24 @@
   font-weight: 700;
   text-transform: uppercase;
 }
+
+/* Crawl controls + progress */
+.sc-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted, #aaa);
+}
+.sc-num input {
+  width: 3.5em;
+}
+.sc-progress {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted, #9aa);
+  border-bottom: 1px solid var(--border, #2a2a2a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

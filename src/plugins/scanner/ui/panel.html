@@ -18,6 +18,10 @@
         <input type="checkbox" id="authorized" /> I'm authorized
       </label>
       <button id="scan" class="send">Scan</button>
+      <button id="crawl" class="mini-btn" title="Follow the start host's links and scan each page">Crawl</button>
+      <label class="sc-num" title="Most pages to visit">pages <input id="max-pages" type="number" min="1" max="200" value="25" /></label>
+      <label class="sc-num" title="How many links deep to follow">depth <input id="max-depth" type="number" min="0" max="6" value="2" /></label>
+      <button id="stop" class="mini-btn" hidden>Stop</button>
       <span class="grow"></span>
       <button id="baseline" class="mini-btn" title="Remember the current findings as a before, to compare a later scan against">Set baseline</button>
       <button id="clear" class="mini-btn">Clear</button>
@@ -32,6 +36,7 @@
       <span id="status" class="time"></span>
     </div>
 
+    <div id="crawl-progress" class="sc-progress" hidden></div>
     <div id="summary" class="sc-summary"></div>
     <div id="changes" class="sc-changes" hidden></div>
     <div id="list" class="sc-list">

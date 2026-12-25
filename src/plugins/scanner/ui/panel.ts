@@ -138,6 +138,29 @@ $('scan').addEventListener('click', async () => {
   $('scan').removeAttribute('disabled');
 });
 
+$('crawl').addEventListener('click', async () => {
+  const url = ($('url') as HTMLInputElement).value.trim();
+  if (!url) return;
+  const maxPages = Number(($('max-pages') as HTMLInputElement).value) || 25;
+  const maxDepth = Number(($('max-depth') as HTMLInputElement).value);
+  setStatus('Crawling…');
+  const r = await bro.plugin.invoke<{ pages: number; added: number } | { error: string }>('scan:crawl', { url, maxPages, maxDepth });
+  setStatus('error' in r ? r.error : `Crawled ${r.pages} page(s); added ${r.added} finding(s).`);
+});
+
+$('stop').addEventListener('click', () => {
+  bro.plugin.send('scan:crawl-stop');
+  setStatus('Stopping the crawl…');
+});
+
+bro.plugin.on<{ running: boolean; done: number; queued: number; current: string }>('scan:crawl', (p) => {
+  $('stop').toggleAttribute('hidden', !p.running);
+  $('crawl').toggleAttribute('disabled', p.running);
+  const box = $('crawl-progress');
+  box.hidden = !p.running;
+  if (p.running) box.textContent = `Crawling: ${p.done} done, ${p.queued} queued — ${p.current}`;
+});
+
 $('scope').addEventListener('change', () => {
   const list = ($('scope') as HTMLInputElement).value.split(',').map((s) => s.trim()).filter(Boolean);
   bro.plugin.send('scan:scope-set', list);

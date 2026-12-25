@@ -45,14 +45,23 @@ const plugin: BroPlugin = {
       proxyRunning: !!proxy?.running,
       hasBaseline: engine.hasBaseline(),
       changes: engine.changes(),
+      crawling: engine.isCrawling(),
     });
     // Broadcast the whole state on every change, so the panel re-renders from one source of truth
     // (no dependence on event ordering, which matters when its view is hidden/throttled).
     const broadcast = () => ctx.sendToUi('scan:changed', state());
     engine.onUpdate = broadcast;
+    engine.onCrawl = (p) => ctx.sendToUi('scan:crawl', p);
 
     ctx.ipc.handle('scan:state', () => state());
     ctx.ipc.handle('scan:run', (_e, url: string) => engine.scan(String(url)));
+    ctx.ipc.handle('scan:crawl', (_e, p: { url: string; maxPages?: number; maxDepth?: number }) => {
+      const opts: { maxPages?: number; maxDepth?: number } = {};
+      if (Number.isFinite(p.maxPages)) opts.maxPages = Math.max(1, Math.min(200, Number(p.maxPages)));
+      if (Number.isFinite(p.maxDepth)) opts.maxDepth = Math.max(0, Math.min(6, Number(p.maxDepth)));
+      return engine.crawl(String(p.url), opts);
+    });
+    ctx.ipc.on('scan:crawl-stop', () => engine.stopCrawl());
     ctx.ipc.handle('scan:authorized', (_e, host: string) => engine.isAuthorized(String(host)));
     ctx.ipc.on('scan:authorize', (_e, p: { host: string; on: boolean }) => engine.authorize(String(p.host), !!p.on));
     ctx.ipc.on('scan:scope-set', (_e, scope: string[]) => {
