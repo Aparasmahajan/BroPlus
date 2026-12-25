@@ -116,3 +116,38 @@
   font-size: 13px;
   color: var(--muted, #bbb);
 }
+
+/* Scan-to-scan comparison */
+.sc-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px 8px;
+  font-size: 12px;
+}
+.sc-change-new {
+  color: #ffb3bd;
+  font-weight: 600;
+}
+.sc-change-fixed {
+  color: #9fe0a0;
+  font-weight: 600;
+}
+.sc-change-label {
+  color: var(--muted, #888);
+}
+.sc-fixed-item {
+  color: #9fe0a0;
+  opacity: 0.85;
+  text-decoration: line-through;
+}
+.sc-new-badge {
+  background: #5a0d16;
+  color: #ffb3bd;
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}

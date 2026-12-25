@@ -6,6 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import type { BroPlugin, MainContext } from '../../core/plugin';
 import type { ProxyService } from '../../shared/services';
 import { reportHtml, reportMarkdown } from '../../shared/scan';
+import { diffLines } from '../diff';
 import { ScanEngine, type FetchResult, safeHost } from './engine';
 
 const MAX_BODY = 512 * 1024; // enough to see headers, forms and error pages, without holding whole downloads
@@ -33,8 +34,6 @@ const plugin: BroPlugin = {
     };
 
     const engine = new ScanEngine(fetchUrl);
-    engine.onUpdate = () => ctx.sendToUi('scan:changed', engine.list());
-
     // Passive pass: watch what the proxy captures while browsing an in-scope host.
     const proxy = ctx.lookup<ProxyService>('proxy');
     proxy?.onExchange((ex) => engine.observe(ex));
@@ -44,7 +43,13 @@ const plugin: BroPlugin = {
       scope: engine.scope,
       authorized: [...new Set(engine.list().map((f) => safeHost(f.url)))].filter((h) => engine.isAuthorized(h)),
       proxyRunning: !!proxy?.running,
+      hasBaseline: engine.hasBaseline(),
+      changes: engine.changes(),
     });
+    // Broadcast the whole state on every change, so the panel re-renders from one source of truth
+    // (no dependence on event ordering, which matters when its view is hidden/throttled).
+    const broadcast = () => ctx.sendToUi('scan:changed', state());
+    engine.onUpdate = broadcast;
 
     ctx.ipc.handle('scan:state', () => state());
     ctx.ipc.handle('scan:run', (_e, url: string) => engine.scan(String(url)));
@@ -54,16 +59,32 @@ const plugin: BroPlugin = {
       engine.scope = Array.isArray(scope) ? scope.map(String) : [];
     });
     ctx.ipc.on('scan:clear', () => engine.clear());
+    ctx.ipc.handle('scan:baseline', () => {
+      const count = engine.setBaseline();
+      broadcast(); // let the panel learn hasBaseline + the (empty) changes at once
+      return { count };
+    });
+    ctx.ipc.handle('scan:changes', () => engine.changes());
 
-    ctx.ipc.handle('scan:export', async (_e, format: 'json' | 'md' | 'html') => {
+    ctx.ipc.handle('scan:export', async (_e, format: 'json' | 'md' | 'html' | 'diff') => {
       const findings = engine.list();
-      if (!findings.length) return { error: 'Nothing to export yet.' };
+      if (!findings.length && format !== 'diff') return { error: 'Nothing to export yet.' };
       const label = engine.scope.join(', ') || 'all captured hosts';
-      const name = { json: 'scan-report.json', md: 'scan-report.md', html: 'scan-report.html' }[format] ?? 'scan-report.txt';
-      const text =
-        format === 'json' ? JSON.stringify({ target: label, generated: new Date().toISOString(), findings }, null, 2)
-        : format === 'html' ? reportHtml(findings, label)
-        : reportMarkdown(findings, label);
+      const name = { json: 'scan-report.json', md: 'scan-report.md', html: 'scan-report.html', diff: 'scan-diff.txt' }[format] ?? 'scan-report.txt';
+      let text: string;
+      if (format === 'diff') {
+        if (!engine.hasBaseline()) return { error: 'Set a baseline first, then scan again and export the diff.' };
+        const before = reportMarkdown(engine.baselineFindings(), `${label} (baseline)`);
+        const after = reportMarkdown(findings, `${label} (current)`);
+        text = diffLines(before, after)
+          .map((l) => (l.type === 'add' ? '+ ' : l.type === 'del' ? '- ' : '  ') + l.text)
+          .join('\n');
+      } else {
+        text =
+          format === 'json' ? JSON.stringify({ target: label, generated: new Date().toISOString(), findings }, null, 2)
+          : format === 'html' ? reportHtml(findings, label)
+          : reportMarkdown(findings, label);
+      }
       const win = ctx.win;
       const picked = win ? await dialog.showSaveDialog(win, { defaultPath: name }) : await dialog.showSaveDialog({ defaultPath: name });
       if (picked.canceled || !picked.filePath) return { canceled: true };

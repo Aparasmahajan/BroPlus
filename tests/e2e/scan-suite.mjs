@@ -15,11 +15,22 @@ const P = (js) => M(`const w = E.webContents.getAllWebContents().find(w => w.get
 const state = () => inv('scan:state');
 const checks = async () => new Set((await state()).findings.map((f) => f.check));
 
-// A page with planted problems: no security headers, an unflagged cookie, a leaky error, a versioned Server.
+// A site with planted problems: no security headers, an unflagged cookie, a leaky error, a versioned
+// Server, and a page that loads an outdated jQuery.
 const srv = createServer((q, s) => {
+  if (q.url.startsWith('/jquery-1.8.3')) {
+    s.setHeader('content-type', 'application/javascript');
+    return s.end('/*! jQuery v1.8.3 */ (function(){})();');
+  }
+  if (q.url.startsWith('/bootstrap-3.3.7')) {
+    s.setHeader('content-type', 'application/javascript');
+    return s.end('/*! Bootstrap v3.3.7 */ (function(){})();');
+  }
   s.setHeader('server', 'nginx/1.18.0');
   s.setHeader('set-cookie', 'sid=abc123; Path=/');
   s.setHeader('content-type', 'text/html');
+  if (q.url.startsWith('/libs')) return s.end('<title>libs</title><script src="/jquery-1.8.3.min.js"></script>');
+  if (q.url.startsWith('/bs')) return s.end('<title>bs</title><script src="/bootstrap-3.3.7.min.js"></script>');
   s.end(`<title>planted</title>You have an error in your SQL syntax; check the manual for MySQL near '${q.url}'`);
 });
 const port = await new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv.address().port)));
@@ -74,6 +85,37 @@ try {
 }
 check('export writes a JSON report with the findings', ok && saved.saved === out, JSON.stringify(saved));
 rmSync(out, { force: true });
+
+// --- outdated-library detection + scan-to-scan comparison (self-contained) ---
+send('scan:clear');
+await waitFor(async () => (await state()).findings.length === 0, 4000);
+const lib = await inv('scan:run', `${url}libs`); // page loads an outdated jQuery
+check('an active scan follows the page scripts', 'added' in lib, JSON.stringify(lib));
+const vuln = (await state()).findings.find((f) => f.check === 'vulnerable-library' && f.title.includes('jQuery'));
+check('…and flags the outdated jQuery with its upgrade target', !!vuln && /3\.5\.0/.test(vuln.remediation), JSON.stringify(vuln));
+
+await P(`document.getElementById('baseline').click()`); // set baseline through the panel
+check('a baseline is set', await waitFor(async () => (await state()).hasBaseline, 4000));
+await inv('scan:run', `${url}bs`); // a page with a different outdated library → new since baseline
+const changes = await inv('scan:changes');
+check('changes since baseline list the new findings', changes.added.some((f) => f.title.includes('Bootstrap')), JSON.stringify(changes.added.map((f) => f.title)));
+
+// A unified diff export (uses the shared diff library) shows the new finding.
+const dout = join(tmpdir(), `bro-scan-${Date.now()}.txt`);
+await M(`globalThis.__sd = E.dialog.showSaveDialog; E.dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(dout)} }); return true`);
+const dres = await inv('scan:export', 'diff');
+await M(`E.dialog.showSaveDialog = globalThis.__sd; return true`);
+let diffOk = false;
+try {
+  diffOk = /^\+ .*Bootstrap/m.test(readFileSync(dout, 'utf8'));
+} catch {
+  /* left false */
+}
+check('export diff shows the baseline → current change', diffOk && dres.saved === dout, JSON.stringify(dres));
+rmSync(dout, { force: true });
+
+await C(`bro.setMode('scan')`); // back to the panel (browsing above left us on Browse)
+check('the panel shows the “since baseline” line with a new count', await waitFor(() => P(`(() => { const c = document.getElementById('changes'); return !c.hidden && /[1-9]/.test(c.querySelector('.sc-change-new')?.textContent || ''); })()`), 8000));
 
 srv.close();
 done();

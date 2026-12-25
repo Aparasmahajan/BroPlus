@@ -19,10 +19,12 @@
       </label>
       <button id="scan" class="send">Scan</button>
       <span class="grow"></span>
+      <button id="baseline" class="mini-btn" title="Remember the current findings as a before, to compare a later scan against">Set baseline</button>
       <button id="clear" class="mini-btn">Clear</button>
       <button id="exp-md" class="mini-btn">Export .md</button>
       <button id="exp-html" class="mini-btn">Export .html</button>
       <button id="exp-json" class="mini-btn">Export .json</button>
+      <button id="exp-diff" class="mini-btn" title="Unified diff of the baseline report vs the current one">Export diff</button>
     </div>
 
     <div class="sc-bar sc-bar-2">
@@ -31,6 +33,7 @@
     </div>
 
     <div id="summary" class="sc-summary"></div>
+    <div id="changes" class="sc-changes" hidden></div>
     <div id="list" class="sc-list">
       <div class="sc-empty">
         Browse an in-scope host with the Proxy running to collect findings passively, or type a URL above,

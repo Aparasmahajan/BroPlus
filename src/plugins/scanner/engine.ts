@@ -8,12 +8,34 @@
 // payloads. Active probing is a later, separately gated step (see ROADMAP).
 import type { HttpExchange } from '../../shared/http-model';
 import { type Finding, type ScanTarget, runPassiveChecks } from '../../shared/scan';
+import { libraryFindings } from './libs';
 
 export interface FetchResult {
   status: number;
   headers: ScanTarget['headers'];
   body: string;
 }
+
+const MAX_SCRIPTS = 12; // cap the subresource fetches one scan makes
+
+/** The src of every <script src="…"> in an HTML body, resolved against the page URL. */
+export function scriptSources(pageUrl: string, body: string): string[] {
+  const out = new Set<string>();
+  const re = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) && out.size < MAX_SCRIPTS * 2) {
+    try {
+      const u = new URL(m[1], pageUrl);
+      if (u.protocol === 'http:' || u.protocol === 'https:') out.add(u.href);
+    } catch {
+      /* skip a malformed src */
+    }
+  }
+  return [...out].slice(0, MAX_SCRIPTS);
+}
+
+const looksLikeJs = (url: string, contentType?: string): boolean =>
+  /javascript|ecmascript/i.test(contentType ?? '') || /\.m?js(\?|$)/i.test(url);
 
 export function safeHost(url: string): string {
   try {
@@ -37,6 +59,7 @@ function targetOf(url: string, res: FetchResult): ScanTarget | null {
 export class ScanEngine {
   private findings: Finding[] = [];
   private authorized = new Set<string>();
+  private baseline: Finding[] | null = null;
   /** Hosts to scan; empty = any host. Mirrors the proxy's scope. */
   scope: string[] = [];
 
@@ -74,7 +97,16 @@ export class ScanEngine {
     }
     const target = targetOf(url, res);
     if (!target) return { error: 'That is not a valid http(s) URL.' };
-    return { added: this.ingest(target) };
+    let added = this.checkPage(target);
+    // Follow the page's scripts to spot outdated libraries (CDN subresources included).
+    for (const src of scriptSources(url, res.body)) {
+      try {
+        added += this.checkScript(src, await this.fetchUrl(src));
+      } catch {
+        /* a script we couldn't fetch is simply skipped */
+      }
+    }
+    return { added };
   }
 
   /** Traffic the proxy captured while you browsed: check in-scope responses passively. */
@@ -82,14 +114,29 @@ export class ScanEngine {
     if (!ex.response) return;
     const host = safeHost(ex.request.url);
     if (!this.inScope(host)) return;
+    const contentType = ex.response.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1];
     const body = ex.response.body?.b64 ? decodeBody(ex.response.body.b64) : '';
+    if (looksLikeJs(ex.request.url, contentType)) {
+      this.checkScript(ex.request.url, { status: ex.response.status, headers: ex.response.headers, body });
+      return;
+    }
     const target = targetOf(ex.request.url, { status: ex.response.status, headers: ex.response.headers, body });
-    if (target) this.ingest(target);
+    if (target) this.checkPage(target);
   }
 
-  private ingest(target: ScanTarget): number {
+  /** Full checks for a page: response headers, cookies, body signals, and its own library banners. */
+  private checkPage(target: ScanTarget): number {
+    return this.record([...runPassiveChecks(target), ...libraryFindings(target.url, target.body)]);
+  }
+
+  /** A script subresource: only the outdated-library check, so a CDN host isn't flagged for headers. */
+  private checkScript(url: string, res: FetchResult): number {
+    return this.record(libraryFindings(url, res.body));
+  }
+
+  private record(findings: Finding[]): number {
     let added = 0;
-    for (const f of runPassiveChecks(target)) {
+    for (const f of findings) {
       if (this.findings.some((x) => x.id === f.id)) continue;
       this.findings.push(f);
       added++;
@@ -105,6 +152,32 @@ export class ScanEngine {
   clear(): void {
     this.findings = [];
     this.onUpdate();
+  }
+
+  // --- scan-to-scan comparison -------------------------------------------------
+  /** Remember the current findings as the "before" to compare later scans against. */
+  setBaseline(): number {
+    this.baseline = [...this.findings];
+    return this.baseline.length;
+  }
+
+  hasBaseline(): boolean {
+    return this.baseline !== null;
+  }
+
+  baselineFindings(): Finding[] {
+    return this.baseline ?? [];
+  }
+
+  /** What changed since the baseline: findings that are new, and ones that are gone. */
+  changes(): { added: Finding[]; fixed: Finding[] } {
+    if (!this.baseline) return { added: [], fixed: [] };
+    const baseIds = new Set(this.baseline.map((f) => f.id));
+    const nowIds = new Set(this.findings.map((f) => f.id));
+    return {
+      added: this.findings.filter((f) => !baseIds.has(f.id)),
+      fixed: this.baseline.filter((f) => !nowIds.has(f.id)),
+    };
   }
 }
 

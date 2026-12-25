@@ -3,11 +3,17 @@
 // with an exportable report. The bus (window.bro.plugin) is the only way to main.
 import { type Finding, type Severity, SEVERITIES, countBySeverity, sortFindings } from '../../../shared/scan';
 
+interface Changes {
+  added: Finding[];
+  fixed: Finding[];
+}
 interface State {
   findings: Finding[];
   scope: string[];
   authorized: string[];
   proxyRunning: boolean;
+  hasBaseline: boolean;
+  changes: Changes;
 }
 
 const bro = window.bro;
@@ -19,6 +25,8 @@ const $ = <T extends HTMLElement>(id: string): T => {
 
 let findings: Finding[] = [];
 let proxyRunning = false;
+let hasBaseline = false;
+let addedIds = new Set<string>();
 
 const hostOf = (url: string): string => {
   try {
@@ -52,12 +60,27 @@ function render(): void {
   list.replaceChildren(...sortFindings(findings).map(row));
 }
 
+/** The "since baseline" line, shown once a baseline is set. */
+function renderChanges(changes: Changes): void {
+  addedIds = new Set(changes.added.map((f) => f.id));
+  const box = $('changes');
+  box.hidden = !hasBaseline;
+  if (!hasBaseline) return;
+  box.replaceChildren(
+    text('span', 'sc-change-new', `${changes.added.length} new`),
+    text('span', 'sc-change-fixed', `${changes.fixed.length} fixed`),
+    text('span', 'sc-change-label', 'since baseline'),
+    ...changes.fixed.map((f) => text('span', 'sc-fixed-item', `fixed: ${f.title}`)),
+  );
+}
+
 function row(f: Finding): HTMLElement {
   const el = document.createElement('div');
   el.className = 'sc-item';
   const head = document.createElement('div');
   head.className = 'sc-item-head';
   head.append(tag(f.severity), text('span', 'sc-title', f.title), text('span', 'sc-url', f.url));
+  if (addedIds.has(f.id)) head.append(text('span', 'sc-new-badge', 'new'));
   el.appendChild(head);
   if (f.evidence) el.appendChild(text('pre', 'sc-evidence', f.evidence));
   el.appendChild(text('div', 'sc-fix', f.remediation));
@@ -77,8 +100,10 @@ function text(tagName: string, className: string, content: string): HTMLElement 
 function applyState(s: State): void {
   findings = s.findings;
   proxyRunning = s.proxyRunning;
+  hasBaseline = s.hasBaseline;
   ($('scope') as HTMLInputElement).value = s.scope.join(', ');
   void refreshAuthorized();
+  renderChanges(s.changes);
   render();
 }
 
@@ -123,17 +148,20 @@ $('clear').addEventListener('click', () => {
   setStatus('Cleared.');
 });
 
-for (const [id, fmt] of [['exp-md', 'md'], ['exp-html', 'html'], ['exp-json', 'json']] as const) {
+$('baseline').addEventListener('click', async () => {
+  const r = await bro.plugin.invoke<{ count: number }>('scan:baseline'); // main broadcasts the new state
+  setStatus(`Baseline set (${r.count} findings). Scan again, then Export diff to see what changed.`);
+});
+
+for (const [id, fmt] of [['exp-md', 'md'], ['exp-html', 'html'], ['exp-json', 'json'], ['exp-diff', 'diff']] as const) {
   $(id).addEventListener('click', async () => {
     const r = await bro.plugin.invoke<{ saved?: string; canceled?: boolean; error?: string }>('scan:export', fmt);
     setStatus(r.error ?? (r.saved ? `Saved ${r.saved}` : 'Export canceled.'));
   });
 }
 
-bro.plugin.on<Finding[]>('scan:changed', (f) => {
-  findings = f;
-  render();
-});
+// Main broadcasts the full state on every change, so one handler keeps everything in step.
+bro.plugin.on<State>('scan:changed', applyState);
 
 // --- boot -------------------------------------------------------------------
 void bro.plugin.invoke<State>('scan:state').then(applyState);
