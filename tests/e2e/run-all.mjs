@@ -6,7 +6,7 @@
 //   node tests/e2e/run-all.mjs offline --youtube   + the real-YouTube offline checks (needs internet)
 //   --keep   keep the temp config dirs (their app.log helps when a suite fails)
 //
-// Suites: main private context-menu dead-tab stress library-tab profiles downloads offline plugin-seams
+// Suites: main private context-menu dead-tab stress library-tab profiles downloads offline sync-limits plugin-seams
 import { spawn, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const KEEP = argv.includes('--keep');
 const YOUTUBE = argv.includes('--youtube');
-const ALL = ['main', 'private', 'context-menu', 'dead-tab', 'stress', 'library-tab', 'profiles', 'downloads', 'offline', 'plugin-seams'];
+const ALL = ['main', 'private', 'context-menu', 'dead-tab', 'stress', 'library-tab', 'profiles', 'downloads', 'offline', 'sync-limits', 'plugin-seams'];
 const chosen = argv.filter((a) => !a.startsWith('--'));
 for (const s of chosen) if (!ALL.includes(s)) throw new Error(`unknown suite "${s}" (one of: ${ALL.join(' ')})`);
 const suites = chosen.length ? chosen : ALL;
@@ -138,6 +138,13 @@ const steps = {
     const dl = join(dir, 'saved');
     mkdirSync(dl, { recursive: true });
     await phase('offline', dir, 'offline-suite.mjs', ['run', dl, ...(YOUTUBE ? ['youtube'] : [])]);
+  },
+  async 'sync-limits'() {
+    await server('download-server.mjs', ['8765'], 8765);
+    const dir = fresh('synclimits');
+    const dl = join(dir, 'downloads');
+    mkdirSync(dl, { recursive: true });
+    await phase('sync + limits', dir, 'sync-limits-suite.mjs', [dl]);
   },
   async 'plugin-seams'() {
     await phase('plugin seams (full build)', fresh('seams'), 'plugin-seams-suite.mjs', ['full']);

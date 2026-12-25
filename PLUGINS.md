@@ -36,7 +36,7 @@ its build flag, dependencies, status, and what excluding it does.
 | **api-client** | surface | `api-client` | `diff` | mode **API** | ✅ Postman-class: nested folders, globals / collection vars / environments / data-file vars, `{{$dynamic}}` vars, vault secrets (`${vault:}`/`${env:}`), auth (inherit, bearer, basic, API key, OAuth 2 client-credentials/password), every body type (JSON, text, XML, urlencoded, form-data + files, binary, GraphQL), pre-request + test scripts (`pm.*`, QuickJS sandbox), collection runner (iterations, CSV/JSON data, `setNextRequest`), import (Postman v2.x, OpenAPI 3/Swagger 2 JSON+YAML, cURL) / export (Postman v2.1), code snippets, browser cookie jar, redirects/TLS/timeout settings, send through the Proxy, response pretty/raw/preview/diff, history | no API mode button, no API channels |
 | **proxy** | surface | `proxy` | `diff` | mode **Proxy** | ✅ full (mockttp MITM, HTTP history, intercept/edit/forward/drop, Repeater, scope, CA export) | no Proxy mode button; no intercept/history/Repeater |
 | **diff** | library | `diff` | — | — | ✅ working (`diffLines`, `prettyForDiff`) | API/Proxy can't be enabled (dependsOn) |
-| **adblock** | capability | `adblock` | — | toolbar shield counter; Settings → Privacy | ✅ working (Ghostery engine on every tab session — default, profiles, private — + YouTube ad shield preload) | no ad/tracker blocking, no YouTube shield, no shield counter |
+| **adblock** | capability | `adblock` | — | toolbar shield counter; Settings → Privacy | ✅ working (Ghostery engine on every tab session — default, profiles, private — + YouTube ad shield preload; allow ads per site from the shield menu, Settings or the `page.allowAds` command) | no ad/tracker blocking, no YouTube shield, no shield counter |
 
 > The three headline suites map to: **overlay-hiding** (invisible overlay),
 > **api-client** (Postman), **proxy** (Burp). `diff` is the shared compare engine
@@ -67,10 +67,12 @@ BRO_PLUGINS=overlay-hiding,opacity,api-client,proxy,diff npm run start
 4. Add `<id>` to `plugins.config.json` → `enabled`.
 5. Register IPC/hotkeys/engines inside `registerMain(ctx)` using `MainContext`:
    `onSession` (every browsing session, incl. profiles + private), `onWindow`,
-   `onStarted` (deferred work), `sendToUi`, `registerHotkey` (fixed global key).
+   `onStarted` (deferred work), `sendToUi`, `registerHotkey` (fixed global key),
+   `activePage` / `reloadPage` / `notice` / `openSettings` (act on the page on screen).
    Core files don't change — that's the point of the plugin host.
 6. Optional: `src/plugins/<id>/preload.ts` is built to `dist/preload/<id>.js` (a
    session preload the plugin registers itself, like adblock's YouTube shield).
 7. Optional rebindable shortcut: add a command to `src/shared/shortcuts.ts` with
-   `plugin: '<id>'` and a handler in `src/main/commands.ts`; it is bound, listed
+   `plugin: '<id>'` and a handler in `src/main/commands.ts` (or call
+   `browser.runPluginCommand(id)` there and handle it in the plugin with `ctx.onCommand`); it is bound, listed
    in Settings and shown in the menu only in builds that include the plugin.

@@ -91,6 +91,19 @@ export class Profiles {
     }));
   }
 
+  /** Whether the profile list was missing or unreadable at startup. */
+  get fresh(): boolean {
+    return this.store.fresh;
+  }
+
+  /** A profile as another device has it: added with the same id, or renamed / recoloured. */
+  upsert(id: string, name: string, color: string): void {
+    if (this.get(id)) return this.update(id, { name, color });
+    if (this.store.get().pendingDelete.includes(id)) return;
+    const profile: Profile = { id, name: name.trim().slice(0, 40) || 'Profile', color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0] };
+    this.store.update((d) => ({ ...d, profiles: [...d.profiles, profile] }));
+  }
+
   /** The default profile can't be removed. Its data is wiped now and its folder at next launch. */
   remove(id: string): boolean {
     if (id === DEFAULT_PROFILE || !this.get(id)) return false;

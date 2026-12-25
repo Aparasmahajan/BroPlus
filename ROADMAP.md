@@ -14,6 +14,12 @@ Legend: ✅ done · 🟡 partial · ◻ to do.
   castlabs Electron 44, auto-update wiring); adblock is now a real plugin. ◻ remaining:
   route private/profile sessions through the Proxy too (today only the default
   session is proxied), port Bro's e2e suites (tests/e2e) to BroPlus.
+- **Synced with Bro `45861aa`** — ✅ done (2026-12-25): phone sync + the Android app (`android/`,
+  [docs/SYNC.md](docs/SYNC.md)), ads allowed per site, download speed limits, download hours, start
+  times, continue with a new link. Sync is core and off by default.
+  Fixed on top, still to go back to Bro: a tab whose page closed itself stayed in the list; a paused
+  download resumed with old bytes from the cache after the file changed; a download whose first
+  connection dropped was never retried. ◻ remaining: the offline e2e suite only runs on Windows.
 - **Phase 0 Foundation** — ✅ done (browser + plugin host + build-time selection).
 - **Postman feature set** — ✅ done (2026-10-15): see PLUGINS.md → api-client. ◻ remaining: pm.sendRequest, CryptoJS/xml2Json in scripts, Digest/AWS/NTLM auth, OAuth 2 auth-code + PKCE (needs a browser hop), WebSocket/gRPC requests, mock servers, drag-and-drop reorder in the tree.
 - **Phase 1 API client** — ✅ done (builder, params/headers/auth/body, `{{vars}}`,

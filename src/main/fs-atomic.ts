@@ -4,12 +4,13 @@ import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'n
  * Crash-safe file write: the bytes go to a temp file next to `file`, are flushed
  * to disk, then renamed over it. A crash or power cut mid-write leaves either the
  * old file or the new one — never a truncated mix. On failure it throws and leaves
- * no temp file behind (and the old file untouched).
+ * no temp file behind (and the old file untouched). Only the user can read the file:
+ * Bro's stores hold history and sync keys.
  */
 export function writeFileAtomicSync(file: string, data: string | Uint8Array): void {
   const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
   try {
-    const fd = openSync(tmp, 'w');
+    const fd = openSync(tmp, 'w', 0o600);
     try {
       writeSync(fd, typeof data === 'string' ? Buffer.from(data, 'utf8') : data);
       fsyncSync(fd);

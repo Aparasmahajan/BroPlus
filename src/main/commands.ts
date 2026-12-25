@@ -79,6 +79,7 @@ export function commandHandlers(browser: Browser): Record<CommandId, () => void>
     'page.devtools': () => tabs().activeWebContents?.toggleDevTools(),
     'page.saveOffline': () => browser.saveOffline('page+video'),
     'page.reader': () => void browser.toggleReader(),
+    'page.allowAds': () => browser.runPluginCommand('page.allowAds'),
     'page.pip': () => void browser.pip(),
 
     'app.bookmark': () => browser.bookmarkActiveTab(),

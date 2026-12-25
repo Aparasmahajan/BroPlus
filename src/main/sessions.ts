@@ -66,6 +66,17 @@ export class Sessions {
     return fresh.length;
   }
 
+  /** Whether the saved sessions' file was missing or unreadable at startup. */
+  get fresh(): boolean {
+    return this.saved.fresh;
+  }
+
+  /** The list as sync merged it. */
+  replaceSaved(list: SavedSession[]): void {
+    this.saved.set([...list].sort((a, b) => b.ts - a.ts));
+    this.emit(Event.SessionsChanged, this.list());
+  }
+
   flush(): void {
     this.last.flush();
     this.saved.flush();

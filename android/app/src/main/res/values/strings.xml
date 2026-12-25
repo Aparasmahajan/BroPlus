@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Bro</string>
+    <string name="open_in_bro">Open in Bro</string>
+    <string name="new_tab">New tab</string>
+    <string name="new_private_tab">New private tab</string>
+    <string name="widget_hint">Search with Bro</string>
+    <string name="widget_about">Search, speak, scan a code or open a private tab</string>
+    <string name="voice">Search by voice</string>
+    <string name="scan">Scan a QR code</string>
+    <string name="hide">Hide Bro</string>
+</resources>

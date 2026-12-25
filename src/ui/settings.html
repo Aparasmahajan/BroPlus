@@ -23,6 +23,7 @@
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
       <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
       <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></symbol>
     </svg>
 
@@ -49,6 +50,7 @@
         <a href="#shortcuts"><svg class="ico"><use href="#i-keyboard" /></svg>Keyboard shortcuts</a>
         <a href="#plugins"><svg class="ico"><use href="#i-puzzle" /></svg>Plugins in this build</a>
         <a href="#data"><svg class="ico"><use href="#i-data" /></svg>Your data</a>
+        <a href="#sync"><svg class="ico"><use href="#i-phone" /></svg>Sync with phone</a>
       </nav>
 
       <main class="page-main" id="main">
@@ -110,6 +112,13 @@
                 <button id="adblock-pill" class="pill" role="switch" aria-checked="true" aria-label="Block ads and trackers">
                   <span class="dot"></span><span id="adblock-text">ON</span>
                 </button>
+              </div>
+            </div>
+            <div class="row plugin-off" id="ad-sites" hidden>
+              <div class="row-label">
+                <strong>Sites where ads are allowed</strong>
+                <small>Click the shield in the toolbar to add the site you’re on.</small>
+                <div id="ad-sites-list" class="site-chips"></div>
               </div>
             </div>
           </div>
@@ -264,6 +273,35 @@
             </div>
             <div class="row">
               <div class="row-label">
+                <strong>Speed limit</strong>
+                <small>Keeps browsing fast while big files come down. File downloads share the limit, and so do torrents;
+                  a video being saved for offline follows it from its next start. Files that can’t be fetched in pieces aren’t limited.</small>
+              </div>
+              <select id="dl-speed" class="select" aria-label="Download speed limit">
+                <option value="0">No limit (default)</option>
+                <option value="256000">256 KB/s</option>
+                <option value="512000">512 KB/s</option>
+                <option value="1000000">1 MB/s</option>
+                <option value="2000000">2 MB/s</option>
+                <option value="5000000">5 MB/s</option>
+                <option value="10000000">10 MB/s</option>
+                <option value="20000000">20 MB/s</option>
+              </select>
+            </div>
+            <div class="row">
+              <div class="row-label">
+                <strong>Download hours</strong>
+                <small>Big files and torrents wait in the queue and only run between these times, every day Bro is open.
+                  Files under 20 MB don’t wait, and “Start now” always works.</small>
+              </div>
+              <div class="row-control">
+                <input id="dl-from" class="field" type="time" aria-label="From" /> –
+                <input id="dl-to" class="field" type="time" aria-label="Until" />
+                <button id="dl-hours" class="pill" role="switch" aria-checked="false" aria-label="Download hours"><span class="dot"></span><span id="dl-hours-text">OFF</span></button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-label">
                 <strong>Open magnet links and .torrent files in Bro</strong>
                 <small>Torrents download into the folder above and stop when they finish (no seeding). Turn this off to
                   hand them to your torrent app instead.</small>
@@ -364,6 +402,48 @@
               <code>BRO_PLUGINS</code> variable). A plugin left out of the build has no button, no settings and no code here.
             </p>
             <div id="plugin-list"></div>
+          </div>
+        </section>
+
+        <section class="section" id="sync">
+          <h2 class="section-title">Sync with phone</h2>
+          <div class="card">
+            <div class="row">
+              <div class="row-label">
+                <strong>Sync with Bro for Android</strong>
+                <small id="sync-detail"></small>
+              </div>
+              <button id="sync-pill" class="pill" role="switch" aria-checked="false" aria-label="Sync with Bro for Android">
+                <span class="dot"></span><span id="sync-text">OFF</span>
+              </button>
+            </div>
+            <p class="note">
+              Bookmarks, history, saved sessions, open tabs, profiles, search engines and sidebar panels stay
+              the same on both. Your phone talks straight to this computer over your own Wi-Fi, encrypted with a
+              key only the two of them have. There is no account and no server in between. Private tabs,
+              cookies and sign-ins are never synced.
+            </p>
+            <div id="sync-devices" hidden></div>
+            <div class="row" id="sync-pair-row" hidden>
+              <div class="row-label">
+                <strong>Add a phone</strong>
+                <small>In Bro on your phone: menu → Settings → Scan code.</small>
+              </div>
+              <button id="sync-pair" class="text-btn accent">Show code</button>
+            </div>
+            <div id="sync-code" class="sync-code" hidden>
+              <canvas id="sync-qr" role="img" aria-label="Pairing code"></canvas>
+              <div class="sync-code-side">
+                <p>Scan this with Bro on your phone. Both need to be on the same network.</p>
+                <p class="muted" id="sync-expires"></p>
+                <p class="muted">Anyone who scans it can read and change your synced data, so don’t share it.</p>
+                <div class="sync-code-actions">
+                  <button id="sync-copy" class="text-btn">Copy code as text</button>
+                  <button id="sync-cancel" class="text-btn">Cancel</button>
+                </div>
+              </div>
+            </div>
+            <p class="form-msg" id="sync-msg"></p>
           </div>
         </section>
 

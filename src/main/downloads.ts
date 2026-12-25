@@ -16,6 +16,8 @@ import { mkdir, open, rename, rm, stat, type FileHandle } from 'node:fs/promises
 import { basename, dirname, join, parse } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { JsonStore } from './store';
+import { RateLimiter, SPEED_LIMITS, downloadLimiter } from './rate-limit';
+import { SMALL_FILE, nextOpening, withinHours } from '../shared/hours';
 import { TorrentEngine, magnetInfoHash, magnetName } from './torrents';
 import {
   DOWNLOAD_PRIORITIES,
@@ -38,6 +40,7 @@ const EMIT_MS = 400;
 const PERSIST_MS = 1_000;
 const KEEP = 300; // list entries kept on disk
 const EXPECT_MS = 30_000; // a re-requested Chromium download that never shows up stops holding its slot
+const TICK_MS = 15_000; // how often start times and download hours are looked at
 const RANK: Record<DownloadPriority, number> = { high: 0, normal: 1, low: 2 };
 
 interface Segment {
@@ -49,12 +52,15 @@ interface Segment {
 /** What's stored per download: the public info + what the engines need to resume. */
 interface Rec extends DownloadInfo {
   partition: string;
-  referrer?: string;
   segments?: Segment[];
   etag?: string;
   lastModified?: string;
   /** When it joined the queue (ties within a priority go first-come, first-served). */
   queuedAt?: number;
+  /** Set by hand: wait until then. */
+  startAt?: number;
+  /** Its start time came: runs whatever the download hours. */
+  anytime?: boolean;
   /** Torrent: the magnet link, or the saved .torrent it continues from. */
   torrentSource?: string;
   infoHash?: string;
@@ -69,6 +75,7 @@ interface Ctx {
 const PUBLIC_KEYS: (keyof DownloadInfo)[] = [
   'id', 'url', 'filename', 'path', 'total', 'received', 'speed', 'status', 'error', 'engine',
   'connections', 'resumable', 'retries', 'started', 'finished', 'private', 'profileId', 'priority', 'forced',
+  'speedLimit', 'referrer',
 ];
 
 /**
@@ -98,6 +105,10 @@ export class DownloadManager {
   /** Chromium downloads Bro asked for again (Retry / restart): URL → how to treat it when it arrives. */
   private readonly expecting = new Map<string, { priority: DownloadPriority; now: boolean; timer: NodeJS.Timeout }>();
   private readonly retryTimers = new Map<string, NodeJS.Timeout>();
+  /** Each download's own speed limit, on top of the common one. */
+  private readonly limiters = new Map<string, RateLimiter>();
+  /** Tell the user something. Set by Browser. */
+  onNotice: (text: string) => void = () => {};
   /** Chromium items Bro paused itself (deciding on the engine): their "paused" isn't the user's. */
   private readonly held = new Set<string>();
   /** Running when Bro last closed: they continue before the rest of the queue. */
@@ -146,9 +157,10 @@ export class DownloadManager {
   init(): void {
     setTimeout(() => {
       // Ones that were running get their slots back first; then the queue goes by priority.
-      for (const r of this.wasRunning.sort(byQueue)) if (r.status === 'queued' && this.busy() < this.limit()) this.run(r);
+      for (const r of this.wasRunning.sort(byQueue)) if (r.status === 'queued' && this.mayRun(r) && this.busy() < this.limit()) this.run(r);
       this.wasRunning.length = 0;
-      this.schedule();
+      this.tick();
+      setInterval(() => this.tick(), TICK_MS).unref();
     }, 3000);
   }
 
@@ -162,7 +174,7 @@ export class DownloadManager {
   }
 
   list(): DownloadInfo[] {
-    return [...this.recs.values()].sort((a, b) => b.started - a.started).map(publicInfo);
+    return [...this.recs.values()].sort((a, b) => b.started - a.started).map((r) => ({ ...publicInfo(r), startsAt: this.startsAt(r) }));
   }
 
   /** "Save link/image as…": ask where to save this one. */
@@ -190,6 +202,7 @@ export class DownloadManager {
       case 'start-now':
         if (r.status === 'queued' || r.status === 'paused' || r.status === 'interrupted') {
           r.forced = true;
+          r.startAt = undefined;
           this.run(r);
         }
         break;
@@ -205,6 +218,7 @@ export class DownloadManager {
         if (isLive(r)) this.cancel(r);
         if (r.engine === 'torrent') this.torrents.forget(r.torrentSource);
         this.recs.delete(id);
+        this.limiters.delete(id);
         this.changed(true);
         this.schedule();
         break;
@@ -216,6 +230,36 @@ export class DownloadManager {
     if (!r || !DOWNLOAD_PRIORITIES.includes(priority)) return;
     r.priority = priority;
     this.changed(true);
+  }
+
+  /** This download's own speed limit (bytes/s, 0 = none). */
+  setLimit(id: string, limit: number): void {
+    const r = this.recs.get(id);
+    if (!r || !SPEED_LIMITS.includes(limit)) return;
+    r.speedLimit = limit;
+    this.limiterOf(r).rate = limit;
+    this.changed(true);
+  }
+
+  private limiterOf(r: Rec): RateLimiter {
+    let l = this.limiters.get(r.id);
+    if (!l) this.limiters.set(r.id, (l = new RateLimiter(r.speedLimit ?? 0)));
+    return l;
+  }
+
+  /** Wait until `at` (0 = don't: join the queue now). */
+  setStart(id: string, at: number): void {
+    const r = this.recs.get(id);
+    if (!r || !isLive(r) || !Number.isFinite(at)) return;
+    r.anytime = false;
+    r.startAt = at > Date.now() ? at : undefined;
+    if (r.startAt) {
+      this.hold(r);
+      this.schedule();
+    } else {
+      if (r.status === 'queued') this.runOrQueue(r);
+      this.changed(true);
+    }
   }
 
   pauseAll(): void {
@@ -247,6 +291,12 @@ export class DownloadManager {
 
   // --- Queue -----------------------------------------------------------------------
 
+  /** Settings → speed limit (bytes/s, 0 = off); running downloads follow at once. */
+  setSpeedLimit(rate: number): void {
+    downloadLimiter.rate = rate;
+    this.torrents.setSpeedLimit(rate);
+  }
+
   /** How many downloads may run at once. */
   private limit(): number {
     return Math.min(10, Math.max(1, Math.round(this.prefs().maxDownloads || 4)));
@@ -263,12 +313,45 @@ export class DownloadManager {
     return n;
   }
 
+  /** Not waiting for a start time or the download hours? */
+  private mayRun(r: Rec): boolean {
+    if (r.startAt) return r.startAt <= Date.now();
+    return !!r.anytime || !waitsForHours(r) || withinHours(this.prefs().downloadHours);
+  }
+
+  private startsAt(r: Rec): number | undefined {
+    if (r.status !== 'queued' || this.mayRun(r)) return undefined;
+    return r.startAt ?? nextOpening(this.prefs().downloadHours);
+  }
+
+  /** Every few seconds: start what's due, and put away what runs on after the download hours. */
+  tick(): void {
+    for (const r of this.recs.values()) {
+      if (r.startAt && r.startAt <= Date.now()) {
+        r.startAt = undefined;
+        r.anytime = true;
+      }
+      if (isActive(r) && !r.forced && !this.mayRun(r)) this.hold(r);
+    }
+    this.schedule();
+    this.changed();
+  }
+
+  /** Back into the queue, keeping what it has. */
+  private hold(r: Rec): void {
+    if (r.status !== 'paused') this.halt(r);
+    r.status = 'queued';
+    r.queuedAt = Date.now();
+    r.forced = false;
+    this.changed(true);
+  }
+
   /** Start queued downloads while there are free slots (call after anything frees one). */
   schedule(): void {
     if (this.scheduling) return;
     this.scheduling = true;
     try {
-      const waiting = [...this.recs.values()].filter((r) => r.status === 'queued').sort(byQueue);
+      const waiting = [...this.recs.values()].filter((r) => r.status === 'queued' && this.mayRun(r)).sort(byQueue);
       for (const r of waiting) {
         if (this.busy() >= this.limit()) break;
         if (r.status === 'queued') this.run(r);
@@ -280,7 +363,7 @@ export class DownloadManager {
 
   /** Run now if a slot is free (or it was "Start now"-ed), otherwise wait in the queue. */
   private runOrQueue(r: Rec): void {
-    if (r.forced || this.busy(r) < this.limit()) return this.run(r);
+    if (r.forced || (this.mayRun(r) && this.busy(r) < this.limit())) return this.run(r);
     this.cancelLater(r.id);
     this.items.get(r.id)?.pause();
     r.status = 'queued';
@@ -356,7 +439,7 @@ export class DownloadManager {
   private startTorrent(r: Rec): void {
     const dir = dirname(r.path); // fixed when it was added, so a new download folder doesn't break resuming
     const mine = () => r.status === 'downloading' && this.recs.get(r.id) === r;
-    void this.torrents.start(r.id, r.torrentSource ?? '', dir, !r.private, {
+    void this.torrents.start(r.id, r.torrentSource ?? '', dir, !r.private, this.limiterOf(r), {
       metadata: (m) => {
         r.filename = m.name;
         r.path = join(dir, m.name);
@@ -397,6 +480,7 @@ export class DownloadManager {
     r.speed = 0;
     r.connections = 0;
     r.forced = false;
+    r.anytime = false;
     this.changed(true);
     this.schedule();
   }
@@ -433,7 +517,8 @@ export class DownloadManager {
     const target = uniquePath(join(this.dir(), item.getFilename() || 'download'));
     const ask = this.askNext.delete(url) || this.prefs().askWhereToSave;
     // No free slot → it waits in the queue (Chromium's item stays paused meanwhile).
-    const queued = !expected?.now && this.busy() >= this.limit();
+    const waits = waitsForHours({ engine: 'browser', total: item.getTotalBytes() || -1 }) && !withinHours(this.prefs().downloadHours);
+    const queued = !expected?.now && (waits || this.busy() >= this.limit());
     // Chromium needs a path right now; it writes beside the target and we move it into place.
     item.setSavePath(target + BROWSER_PART_EXT);
 
@@ -492,6 +577,18 @@ export class DownloadManager {
       // Range requests work and it's the same file: Bro's engine takes over.
       this.detachItem(r);
       item.cancel();
+      // The same file as one that stopped half-way? Then this is a fresh link for that one.
+      const old = ask ? undefined : [...this.recs.values()].find((o) => isSameFile(o, r));
+      if (old && (await this.continueWith(old.id, r.url, r.referrer)) === null) {
+        this.recs.delete(r.id);
+        this.onNotice(`Continuing “${old.filename}” from ${Math.floor((old.received / old.total) * 100)}%`);
+        this.changed(true);
+        this.schedule();
+        return;
+      }
+      // Chromium's connection dropped while deciding: that item is gone now, so carry on without it.
+      if (r.status === 'interrupted') r.status = 'downloading';
+      if (r.status !== 'downloading' && r.status !== 'queued') return; // cancelled or paused meanwhile
       r.engine = 'segmented';
       r.resumable = true;
       r.etag = probe.etag;
@@ -586,7 +683,7 @@ export class DownloadManager {
   // --- Segmented engine ------------------------------------------------------------
 
   private startSegmented(r: Rec): void {
-    const job = new SegmentedJob(r, this.sessionOf(r), () => this.connectionsLimit(), {
+    const job = new SegmentedJob(r, this.sessionOf(r), () => this.connectionsLimit(), [downloadLimiter, this.limiterOf(r)], {
       progress: () => this.changed(),
       saved: () => this.persistSoon(),
       finished: () => {
@@ -607,7 +704,65 @@ export class DownloadManager {
     void job.run();
   }
 
+  /**
+   * An unfinished download goes on from another address of the same file (its link expired, or a
+   * mirror). The size and some of the bytes already here must match. Returns an error, or null.
+   */
+  async continueWith(id: string, link: string, referrer?: string): Promise<string | null> {
+    const r = this.recs.get(id);
+    const url = link.trim();
+    if (!r || r.engine === 'torrent' || !(isLive(r) || r.status === 'failed')) return 'This download can’t be continued.';
+    if (!/^https?:\/\/\S+$/i.test(url)) return 'Paste a web address (https://…).';
+    if (r.engine === 'browser') {
+      r.url = url;
+      this.items.get(r.id)?.cancel();
+      this.retry(r);
+      return null;
+    }
+    const was = r.status;
+    if (this.jobs.has(r.id)) this.halt(r);
+    const back = (why: string) => {
+      if (was === 'downloading') this.runOrQueue(r);
+      return why;
+    };
+    const next = { url, referrer: referrer ?? r.referrer };
+    const probe = await probeRanges(this.sessionOf(r), next);
+    if (!probe) return back('That link doesn’t work, or its server can’t continue a file part-way.');
+    if (probe.total !== r.total) return back(`That’s a different file: ${mb(probe.total)}, not ${mb(r.total)}.`);
+    if (!(await this.sameBytes(r, next))) return back('That’s a different file: what’s already downloaded doesn’t match it.');
+    Object.assign(r, next, { etag: probe.etag, lastModified: probe.lastModified, error: undefined, retries: 0 });
+    this.runOrQueue(r);
+    return null;
+  }
+
+  /** Compare the start of the first piece already on disk with the same bytes from `at`. */
+  private async sameBytes(r: Rec, at: { url: string; referrer?: string }): Promise<boolean> {
+    const seg = r.segments?.find((s) => s.done > 0);
+    const part = r.path + PART_EXT;
+    if (!seg || !existsSync(part)) return true;
+    const n = Math.min(seg.done, 64 * 1024);
+    const theirs = await fetchBytes(this.sessionOf(r), at, seg.start, n);
+    const fh = await open(part, 'r');
+    try {
+      const ours = Buffer.alloc(n);
+      await fh.read(ours, 0, n, seg.start);
+      return !!theirs?.equals(ours);
+    } finally {
+      await fh.close();
+    }
+  }
+
   private pause(r: Rec): void {
+    this.halt(r);
+    if (isActive(r) || r.status === 'queued') r.status = 'paused';
+    r.forced = false;
+    r.startAt = undefined;
+    this.changed(true);
+    this.schedule();
+  }
+
+  /** Stop its engine; the caller decides what it is now. */
+  private halt(r: Rec): void {
     this.cancelLater(r.id);
     const job = this.jobs.get(r.id);
     if (job) {
@@ -619,12 +774,8 @@ export class DownloadManager {
       const item = this.items.get(r.id);
       if (item && item.getState() === 'progressing') item.pause();
     }
-    if (isActive(r) || r.status === 'queued') r.status = 'paused';
     r.speed = 0;
     r.connections = 0;
-    r.forced = false;
-    this.changed(true);
-    this.schedule();
   }
 
   private resume(r: Rec): void {
@@ -787,6 +938,7 @@ class SegmentedJob {
     private r: Rec,
     private sess: Session,
     maxConnections: () => number,
+    private limiters: RateLimiter[],
     private on: JobEvents,
   ) {
     this.limit = maxConnections();
@@ -800,7 +952,7 @@ class SegmentedJob {
       if (r.segments && existsSync(part)) {
         // Continuing: the file on the server must be unchanged, or the saved bytes are worthless.
         const probe = await probeRanges(this.sess, r);
-        if (!probe) throw new Error('The server is unreachable or no longer allows resuming.');
+        if (!probe) throw new Error('The server can’t be reached, or the link has expired (Options → new link).');
         const same = probe.total === r.total &&
           (!r.etag || !probe.etag || probe.etag === r.etag) &&
           (!r.lastModified || !probe.lastModified || probe.lastModified === r.lastModified);
@@ -896,7 +1048,8 @@ class SegmentedJob {
 
   private fetch(seg: Segment): void {
     const r = this.r;
-    const req = net.request({ url: r.url, session: this.sess, useSessionCookies: true, redirect: 'follow' });
+    // no-store: a cached piece may be from an older version of the file.
+    const req = net.request({ url: r.url, session: this.sess, useSessionCookies: true, redirect: 'follow', cache: 'no-store' });
     req.setHeader('Range', `bytes=${seg.start + seg.done}-${seg.end}`);
     if (r.referrer) {
       try {
@@ -909,9 +1062,10 @@ class SegmentedJob {
     this.active.set(seg, entry);
     this.inflight.set(seg, 0);
     const inflight = () => this.inflight.get(seg) ?? 0;
+    let resumeAt = 0; // the speed limit: read on only from here
     const arm = () => {
       if (entry.timer) clearTimeout(entry.timer);
-      entry.timer = setTimeout(() => endSeg(new Error('Connection stalled')), STALL_MS);
+      entry.timer = setTimeout(() => endSeg(new Error('Connection stalled')), STALL_MS + Math.max(0, resumeAt - Date.now()));
     };
 
     let ended = false;
@@ -937,12 +1091,21 @@ class SegmentedJob {
     req.on('response', (res: IncomingMessage) => {
       if (res.statusCode !== 206) {
         if (res.statusCode === 429 || res.statusCode === 503) this.limit = Math.max(1, this.active.size - 1);
-        return endSeg(new Error(`Server answered ${res.statusCode} to a range request`));
+        return endSeg(new Error([401, 403, 404, 410].includes(res.statusCode) ? `The link has expired (${res.statusCode}): give it a new one in Options` : `Server answered ${res.statusCode} to a range request`));
       }
       arm();
       res.on('data', (chunk: Buffer) => {
         if (ended || this.stopped || !this.fh) return;
+        const wait = Math.max(...this.limiters.map((l) => l.take(chunk.length)));
+        resumeAt = Date.now() + wait;
         arm();
+        if (wait > 0) {
+          flow(res).pause();
+          setTimeout(() => {
+            // A later chunk may have booked more time since: then its own timer reads on.
+            if (!ended && !this.stopped && Date.now() >= resumeAt - 1 && inflight() < 4 << 20) flow(res).resume();
+          }, wait);
+        }
         const pos = seg.start + seg.done + inflight();
         const room = seg.end - pos + 1; // seg.end can shrink when another connection steals work
         if (room <= 0) return endSeg();
@@ -960,7 +1123,7 @@ class SegmentedJob {
             this.r.received = sum(this.r.segments ?? []);
             this.on.saved();
             this.on.progress();
-            if (inflight() < 4 << 20) flow(res).resume();
+            if (inflight() < 4 << 20 && Date.now() >= resumeAt) flow(res).resume();
           },
           (e) => endSeg(e instanceof Error ? e : new Error(String(e))),
         );
@@ -1084,7 +1247,8 @@ function probeRanges(sess: Session, r: Pick<Rec, 'url' | 'referrer'>): Promise<{
       }
       resolve(v);
     };
-    const req = net.request({ url: r.url, session: sess, useSessionCookies: true, redirect: 'follow' });
+    // no-store: the cache would answer with the old ETag, hiding that the file changed.
+    const req = net.request({ url: r.url, session: sess, useSessionCookies: true, redirect: 'follow', cache: 'no-store' });
     const timer = setTimeout(() => done(null), 15_000);
     req.setHeader('Range', 'bytes=0-0');
     if (r.referrer) {
@@ -1107,6 +1271,28 @@ function probeRanges(sess: Session, r: Pick<Rec, 'url' | 'referrer'>): Promise<{
     req.end();
   });
 }
+
+/** `n` bytes of the file at `from`, or null. */
+function fetchBytes(sess: Session, r: Pick<Rec, 'url' | 'referrer'>, from: number, n: number): Promise<Buffer | null> {
+  const headers: Record<string, string> = { Range: `bytes=${from}-${from + n - 1}` };
+  if (r.referrer) headers.Referer = r.referrer;
+  return sess
+    .fetch(r.url, { headers, credentials: 'include', signal: AbortSignal.timeout(15_000) })
+    .then(async (res) => (res.status === 206 ? Buffer.from(await res.arrayBuffer()) : null))
+    .catch(() => null);
+}
+
+/** Does it keep to the download hours? Small files, and ones of unknown size, just come down. */
+const waitsForHours = (r: Pick<Rec, 'engine' | 'total'>) => r.engine === 'torrent' || r.total >= SMALL_FILE;
+
+/** `old` stopped half-way and `r` is that file again, under the same name (but for a " (1)"). */
+function isSameFile(old: Rec, r: Rec): boolean {
+  const plain = (name: string) => name.replace(/ \(\d+\)(?=(\.[^.]*)?$)/, '');
+  return old !== r && old.engine === 'segmented' && (old.status === 'paused' || old.status === 'interrupted') &&
+    old.received > 0 && old.total === r.total && old.partition === r.partition && plain(old.filename) === plain(r.filename);
+}
+
+const mb = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 function split(total: number, n: number): Segment[] {
   const parts = Math.max(1, n);

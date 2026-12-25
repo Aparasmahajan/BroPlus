@@ -79,5 +79,8 @@ export async function importData(browser: Browser): Promise<string | null> {
   if (data.search) browser.search.set(data.search);
   if (data.prefs) browser.setPrefs(data.prefs);
 
-  return `Imported ${b} bookmarks, ${h} history entries and ${s} sessions; shortcuts, search engines and startup settings were replaced.`;
+  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  // A backup made on the phone has no shortcuts or startup settings.
+  const replaced = [data.shortcuts && 'shortcuts', data.search && 'search engines', data.prefs && 'startup settings'].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  return `Imported ${n(b, 'bookmark')}, ${n(h, 'history entry', 'history entries')} and ${n(s, 'session')}.${replaced ? ` Your ${replaced} were replaced.` : ''}`;
 }

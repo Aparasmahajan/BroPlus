@@ -571,7 +571,8 @@ export class OfflineManager {
       '--print', 'before_dl:BROINFO %(playlist_index|0)s %(n_entries|0)s %(extractor_key)s\t%(playlist_title|)s\t%(title)s',
       '--print', 'after_move:BRODONE %(filepath)s',
       '--retries', '20', '--fragment-retries', '20',
-      '-N', String(Math.min(4, Math.max(1, this.prefs().downloadConnections || 4))),
+      // yt-dlp counts its speed limit per connection, so with a limit there's just one.
+      '-N', this.prefs().downloadSpeedLimit > 0 ? '1' : String(Math.min(4, Math.max(1, this.prefs().downloadConnections || 4))),
       '-P', r.folder, '-o', name,
       r.what === 'playlist' ? '--yes-playlist' : '--no-playlist',
       '--write-thumbnail', '--convert-thumbnails', 'jpg',
@@ -584,6 +585,8 @@ export class OfflineManager {
     if (r.subtitles) args.push('--write-subs', '--write-auto-subs', '--sub-langs', 'en,en-US,en-GB,en-orig', '--convert-subs', 'vtt');
     if (cookies) args.push('--cookies', cookies);
     if (r.userAgent) args.push('--user-agent', r.userAgent);
+    const limit = this.prefs().downloadSpeedLimit;
+    if (limit > 0) args.push('--limit-rate', String(limit));
     if (!isPage) args.push('--add-header', `Referer:${r.pageUrl}`);
     if (r.systemCerts) args.push('--compat-options', 'no-certifi');
     if (impersonate) args.push('--impersonate', 'chrome');

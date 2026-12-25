@@ -1,7 +1,7 @@
 import { JsonStore } from './store';
 import { Event, type Bookmark, type HistoryEntry } from '../shared/ipc-contract';
 
-const HISTORY_CAP = 2000;
+export const HISTORY_CAP = 2000;
 
 /**
  * Bookmarks + browsing history of one profile, persisted as JSON and broadcast
@@ -93,6 +93,23 @@ export class Library {
       this.emit(Event.HistoryChanged, this.getHistory());
     }
     return fresh.length;
+  }
+
+  // --- Sync ------------------------------------------------------------------
+
+  /** Whether each file was missing or unreadable at startup. */
+  get fresh(): { bookmarks: boolean; history: boolean } {
+    return { bookmarks: this.bookmarks.fresh, history: this.history.fresh };
+  }
+
+  replaceBookmarks(list: Bookmark[]): void {
+    this.bookmarks.set([...list].sort((a, b) => b.ts - a.ts));
+    this.emit(Event.BookmarksChanged, this.getBookmarks());
+  }
+
+  replaceHistory(list: HistoryEntry[]): void {
+    this.history.set([...list].sort((a, b) => b.ts - a.ts).slice(0, HISTORY_CAP));
+    this.emit(Event.HistoryChanged, this.getHistory());
   }
 
   flush(): void {

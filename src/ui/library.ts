@@ -16,6 +16,9 @@ import {
   type SavedSession,
 } from '../shared/ipc-contract';
 
+import { SPEED_LIMITS } from '../main/rate-limit';
+import type { DeviceTabs } from '../shared/sync';
+
 const bro = window.bro;
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -51,6 +54,7 @@ let history: HistoryEntry[] = [];
 let sessions: SavedSession[] = [];
 let downloads: DownloadInfo[] = [];
 let offline: OfflineItem[] = [];
+let remoteTabs: DeviceTabs[] = [];
 let profiles: ProfilesState | null = null;
 let prefs: Prefs | null = null;
 let filter = '';
@@ -68,6 +72,7 @@ const viewTabs: Record<LibraryView, HTMLElement> = {
   sessions: $('tab-sessions'),
   downloads: $('tab-downloads'),
   offline: $('tab-offline'),
+  devices: $('tab-devices'),
 };
 const profileNote = $('profile-note');
 $('clear-downloads').addEventListener('click', () => bro.clearDownloads());
@@ -82,6 +87,7 @@ const VIEWS: Record<LibraryView, { title: string; icon: string; search: string }
   sessions: { title: 'Sessions', icon: 'i-tabs', search: 'Search sessions' },
   downloads: { title: 'Downloads', icon: 'i-download', search: 'Search downloads' },
   offline: { title: 'Offline videos', icon: 'i-offline', search: 'Search offline videos' },
+  devices: { title: 'Other devices', icon: 'i-phone', search: 'Search open tabs' },
 };
 
 // --- Header controls -------------------------------------------------------
@@ -237,8 +243,43 @@ function rows(): Row[] {
     }));
 }
 
+/** Tabs open in Bro on paired phones. */
+function renderDevices(): void {
+  const match = (...texts: string[]) => !filter || texts.some((t) => t.toLowerCase().includes(filter));
+  const groups = remoteTabs
+    .map((d) => ({ d, tabs: d.tabs.filter((t) => match(t.title, t.url)) }))
+    .filter((g) => g.tabs.length);
+  setEmpty(
+    !groups.length,
+    filter ? 'No results found.' : 'Tabs open in Bro on your phone appear here. Pair it in Settings → Sync with phone.',
+  );
+  listEl.replaceChildren(
+    ...groups.flatMap(({ d, tabs }) => [
+      h('h3', { className: 'group-title' }, `${d.name} – ${timeAgo(d.ts)}`),
+      h(
+        'div',
+        { className: 'card list-card' },
+        ...tabs.map((t) =>
+          rowEl({
+            title: t.title || prettyUrl(t.url),
+            sub: prettyUrl(t.url),
+            meta: '',
+            ts: d.ts,
+            tooltip: t.url,
+            open: () => {
+              bro.newTab(t.url);
+              bro.closeLibrary();
+            },
+          }),
+        ),
+      ),
+    ]),
+  );
+}
+
 function render(): void {
   renderProfileNote();
+  if (view === 'devices') return renderDevices();
   if (view === 'downloads') return renderDownloads();
   if (view === 'offline') return renderOffline();
   const list = rows();
@@ -293,12 +334,20 @@ function renderProfileNote(): void {
 
 const PRIORITY_LABEL: Record<DownloadPriority, string> = { high: 'High', normal: 'Normal', low: 'Low' };
 
+/** "at 01:00", "tomorrow at 01:00", "on 3 Jan at 01:00". */
+function whenText(ts: number): string {
+  const at = new Date(ts);
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const days = Math.round((new Date(ts).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
+  return days === 0 ? `at ${time}` : days === 1 ? `tomorrow at ${time}` : `on ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${time}`;
+}
+
 function downloadLine(d: DownloadInfo): string {
   const size = d.total > 0 ? `${fmtBytes(d.received)} of ${fmtBytes(d.total)}` : d.received > 0 ? fmtBytes(d.received) : '';
   const join = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ');
   switch (d.status) {
     case 'queued':
-      return join('Queued — starts when a download finishes', size);
+      return join(d.startsAt ? `Starts ${whenText(d.startsAt)}` : 'Queued — starts when a download finishes', size);
     case 'downloading': {
       if (d.engine === 'torrent' && d.total < 0) return join('Getting torrent info from peers…', plural(d.connections, 'peer'));
       const speed = d.speed > 0 && `${fmtBytes(d.speed)}/s`;
@@ -396,6 +445,12 @@ function buildCard(d: DownloadInfo): Card {
       act('Retry', 'retry');
   }
 
+  if (isLive(d) || (d.status === 'failed' && d.engine !== 'torrent')) {
+    const b = h('button', { className: 'link-btn', textContent: 'Options…', title: 'Speed limit, start time, new link', onclick: () => openOptions(id) });
+    b.dataset.action = 'options';
+    links.appendChild(b);
+  }
+
   const side = h('div', { className: 'dl-side' });
   let prio: HTMLSelectElement | null = null;
   if (isLive(d)) {
@@ -429,7 +484,7 @@ function buildCard(d: DownloadInfo): Card {
     name.title = d.path;
     url.textContent = prettyUrl(d.url);
     url.title = d.url;
-    const tags = [d.engine === 'torrent' && 'Torrent', d.forced && 'Started now', d.private && 'Private'].filter(Boolean);
+    const tags = [d.engine === 'torrent' && 'Torrent', isLive(d) && !!d.speedLimit && `Max ${fmtBytes(d.speedLimit)}/s`, d.forced && 'Started now', d.private && 'Private'].filter(Boolean);
     tag.textContent = tags.join(' · ');
     tag.hidden = !tags.length;
     meta.textContent = downloadLine(d);
@@ -502,6 +557,64 @@ function renderSummary(): void {
   count.hidden = running + queued === 0;
   count.textContent = String(running + queued);
 }
+
+// Options of one download: its speed limit, when it starts, another link.
+const optsEl = $<HTMLDialogElement>('dl-opts');
+const optsLimit = $<HTMLSelectElement>('dl-opts-limit');
+const optsAt = $<HTMLInputElement>('dl-opts-at');
+const optsUrl = $<HTMLInputElement>('dl-opts-url');
+let optsId = '';
+for (const s of SPEED_LIMITS) optsLimit.append(h('option', { value: String(s) }, s ? `${fmtBytes(s).replace('.0', '')}/s` : 'None of its own'));
+
+function optsMessage(text: string, bad = false): void {
+  $('dl-opts-msg').textContent = text;
+  $('dl-opts-msg').classList.toggle('err', bad);
+}
+
+function openOptions(id: string): void {
+  const d = downloads.find((x) => x.id === id);
+  if (!d) return;
+  optsId = id;
+  $('dl-opts-name').textContent = d.filename;
+  optsLimit.value = String(d.speedLimit ?? 0);
+  // 01:00 next, in the form the field wants (local time, no zone).
+  const at = new Date(d.startsAt ?? new Date().setHours(25, 0, 0, 0));
+  optsAt.value = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  optsUrl.value = '';
+  $('dl-opts-link').hidden = d.engine === 'torrent';
+  // Chromium's own downloads (the server can't send parts) can't be slowed down or picked up half-way.
+  $('dl-opts-speed').hidden = d.engine === 'browser';
+  $('dl-opts-kept').textContent = d.engine === 'browser' ? 'This server can’t send part of a file, so it starts again.' : 'What you already have is kept.';
+  $('dl-opts-page').hidden = !d.referrer || d.private;
+  $<HTMLButtonElement>('dl-opts-later').disabled = !isLive(d);
+  optsMessage('');
+  optsEl.showModal();
+}
+
+optsLimit.addEventListener('change', () => {
+  bro.setDownloadLimit(optsId, Number(optsLimit.value));
+  optsMessage(optsLimit.value === '0' ? 'No limit of its own.' : 'Limit set.');
+});
+$('dl-opts-later').addEventListener('click', () => {
+  const at = new Date(optsAt.value).getTime();
+  if (!(at > Date.now())) return optsMessage('Pick a time that’s still to come.', true);
+  bro.setDownloadStart(optsId, at);
+  optsMessage(`Starts ${whenText(at)}, if Bro is open then.`);
+});
+$<HTMLFormElement>('dl-opts-link').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!optsUrl.value.trim()) return;
+  optsMessage('Checking that it’s the same file…');
+  const err = await bro.continueDownload(optsId, optsUrl.value);
+  if (err) return optsMessage(err, true);
+  optsEl.close();
+});
+$('dl-opts-page').addEventListener('click', () => {
+  const page = downloads.find((x) => x.id === optsId)?.referrer;
+  optsEl.close();
+  if (page) bro.newTab(page);
+});
+$('dl-opts-close').addEventListener('click', () => optsEl.close());
 
 $('dl-pause-all').addEventListener('click', () => bro.pauseAllDownloads());
 $('dl-resume-all').addEventListener('click', () => bro.resumeAllDownloads());
@@ -696,6 +809,15 @@ void bro.getSessions().then((s) => {
 });
 
 // Opened on a specific view (Ctrl/Cmd+H → History, Ctrl/Cmd+Shift+D → Sessions, bro://downloads …).
+bro.onRemoteTabsChanged((list) => {
+  remoteTabs = list;
+  if (view === 'devices') render();
+});
+void bro.getRemoteTabs().then((list) => {
+  remoteTabs = list;
+  if (view === 'devices') render();
+});
+
 bro.onLibraryView(setView);
 {
   const start = location.hash.slice(1) as LibraryView;

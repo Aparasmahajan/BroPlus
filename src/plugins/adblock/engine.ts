@@ -3,6 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ElectronBlocker } from '@ghostery/adblocker-electron';
 import type { AdblockStats } from '../../shared/ipc-contract';
+import { hostKey, onList } from '../../shared/sites';
+import { ADS_ALLOWED_HERE } from './channels';
 
 /** Broadcast to the chrome (shield count) and Settings whenever the stats change. */
 export const STATS_EVENT = 'adblock:stats';
@@ -49,9 +51,47 @@ export class AdBlock {
   constructor(
     private emit: (channel: string, payload: unknown) => void,
     enabled: boolean,
+    /** Sites where ads are allowed, kept between runs. */
+    private offSites: string[],
   ) {
     this.enabled = enabled;
+    // The YouTube shield has to know before the page's first script, so it asks synchronously.
+    ipcMain.on(ADS_ALLOWED_HERE, (e) => {
+      e.returnValue = this.allowedOn(e.sender.getURL());
+    });
     this.syncYouTube();
+  }
+
+  /** Sites allowed from a private tab: forgotten when Bro closes. */
+  private readonly offPrivately = new Set<string>();
+
+  /** Are ads allowed on the page at `url`? */
+  allowedOn(url: string): boolean {
+    const host = hostKey(url);
+    return !!host && (onList(host, this.offSites) || onList(host, this.offPrivately));
+  }
+
+  /** Allow ads on a site, or block them again. Returns the list to keep. */
+  allowOn(host: string, allow: boolean, isPrivate = false): string[] {
+    const other = (s: string) => !(s === host || host.endsWith(`.${s}`));
+    if (!allow) {
+      this.offSites = this.offSites.filter(other);
+      for (const s of [...this.offPrivately]) if (!other(s)) this.offPrivately.delete(s);
+    } else if (isPrivate) this.offPrivately.add(host);
+    else if (!onList(host, this.offSites)) this.offSites = [...this.offSites, host].sort();
+    this.emitStats();
+    return this.offSites;
+  }
+
+  /** The engine blocks everywhere; step aside on the pages where ads are allowed. */
+  private exceptOffSites(b: ElectronBlocker): void {
+    const { onBeforeRequest, onHeadersReceived, onInjectCosmeticFilters } = b;
+    const page = (d: { webContents?: Electron.WebContents; referrer: string }) =>
+      d.webContents && !d.webContents.isDestroyed() ? d.webContents.getURL() : d.referrer;
+    b.onBeforeRequest = (d, cb) => (this.allowedOn(page(d)) ? cb({}) : onBeforeRequest(d, cb));
+    // A page's own headers arrive before the tab shows its address.
+    b.onHeadersReceived = (d, cb) => (this.allowedOn(d.resourceType === 'mainFrame' ? d.url : page(d)) ? cb({}) : onHeadersReceived(d, cb));
+    b.onInjectCosmeticFilters = async (e, url, msg) => (this.allowedOn(e.sender.getURL()) ? undefined : onInjectCosmeticFilters(e, url, msg));
   }
 
   /** Also block in this session (e.g. private tabs). Safe to call before init(). */
@@ -86,6 +126,7 @@ export class AdBlock {
       return;
     }
 
+    this.exceptOffSites(this.blocker);
     this.blocker.on('request-blocked', () => {
       this.blocked++;
       this.emitStats();
@@ -112,6 +153,7 @@ export class AdBlock {
       ready: this.blocker !== null,
       loading: this.loading,
       error: this.error,
+      offSites: [...this.offSites, ...this.offPrivately],
     };
   }
 

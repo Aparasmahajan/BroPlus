@@ -163,6 +163,31 @@ const targets = [
   },
 ];
 
+/** `--android`: only the page scripts the Android app shares with the desktop, into its assets. */
+const androidTargets = [
+  {
+    ...common,
+    minify: true,
+    sourcemap: false,
+    entryPoints: { reader: 'src/inject/reader.ts' },
+    outdir: 'android/app/src/main/assets',
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'BroReader',
+    target: 'chrome100',
+  },
+  {
+    ...common,
+    minify: true,
+    sourcemap: false,
+    entryPoints: { youtube: 'src/inject/youtube-android.ts' },
+    outdir: 'android/app/src/main/assets',
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome100',
+  },
+];
+
 async function copyStatic() {
   await mkdir('dist/ui', { recursive: true });
   // Core UI static assets.
@@ -184,7 +209,9 @@ async function copyStatic() {
   }
 }
 
-if (watch) {
+if (process.argv.includes('--android')) {
+  await Promise.all(androidTargets.map((t) => build(t)));
+} else if (watch) {
   const ctxs = await Promise.all(targets.map((t) => context(t)));
   await Promise.all(ctxs.map((c) => c.watch()));
   await copyStatic();

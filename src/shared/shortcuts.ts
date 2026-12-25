@@ -101,6 +101,7 @@ export const COMMANDS = [
   { id: 'page.devtools', label: 'Developer tools', group: 'page', keys: ['F12', 'CommandOrControl+Shift+I'] },
   { id: 'page.saveOffline', label: 'Save page + video for offline', group: 'page', keys: ['CommandOrControl+S'] },
   { id: 'page.reader', label: 'Reader view', group: 'page', keys: ['F9', 'CommandOrControl+Alt+R'] },
+  { id: 'page.allowAds', label: 'Allow / block ads on this site', group: 'page', keys: [], plugin: 'adblock' },
   { id: 'page.pip', label: 'Picture-in-picture (float the video)', group: 'page', keys: ['CommandOrControl+Alt+P'] },
 
   // --- App -----------------------------------------------------------------

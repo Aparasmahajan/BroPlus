@@ -12,12 +12,19 @@ export class JsonStore<T> {
   private data: T;
   private readonly file: string;
   private timer: NodeJS.Timeout | null = null;
+  /** Nothing readable was on disk at startup (first run, or a lost / damaged file). */
+  readonly fresh: boolean = false;
 
   constructor(name: string, fallback: T) {
     const dir = join(app.getPath('userData'), 'data');
     mkdirSync(dir, { recursive: true });
     this.file = join(dir, `${name}.json`);
-    this.data = this.read(fallback);
+    try {
+      this.data = JSON.parse(readFileSync(this.file, 'utf8')) as T;
+    } catch {
+      this.data = fallback;
+      this.fresh = true;
+    }
   }
 
   get(): T {
@@ -31,14 +38,6 @@ export class JsonStore<T> {
 
   update(fn: (draft: T) => T): void {
     this.set(fn(this.data));
-  }
-
-  private read(fallback: T): T {
-    try {
-      return JSON.parse(readFileSync(this.file, 'utf8')) as T;
-    } catch {
-      return fallback;
-    }
   }
 
   private scheduleWrite(): void {

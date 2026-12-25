@@ -10,7 +10,7 @@ import { type PanelsState, type WebPanel } from '../shared/ipc-contract';
  * normal tabs.
  */
 
-const DEFAULT_PANELS: WebPanel[] = [
+export const DEFAULT_PANELS: WebPanel[] = [
   { id: 'whatsapp', url: 'https://web.whatsapp.com/', title: 'WhatsApp' },
   { id: 'telegram', url: 'https://web.telegram.org/a/', title: 'Telegram' },
   { id: 'chatgpt', url: 'https://chatgpt.com/', title: 'ChatGPT' },
@@ -115,6 +115,16 @@ export class WebPanels {
       try { v.webContents.close(); } catch { /* gone */ }
     }
     if (this.openId === id) this.openId = null;
+    this.changed();
+  }
+
+  /** The list as sync merged it: pages of panels that are gone (or point elsewhere now) close. */
+  replaceList(list: WebPanel[]): void {
+    for (const old of this.list()) {
+      if (!list.some((p) => p.id === old.id && p.url === old.url)) this.remove(old.id);
+    }
+    this.store.set(list);
+    this.store.flush();
     this.changed();
   }
 

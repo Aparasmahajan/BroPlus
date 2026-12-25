@@ -12,6 +12,8 @@ import { ShortcutManager } from './shortcuts';
 import { commandHandlers } from './commands';
 import { Profiles, DEFAULT_PROFILE } from './profiles';
 import { DownloadManager } from './downloads';
+import { SPEED_LIMITS } from './rate-limit';
+import { isTime } from '../shared/hours';
 import { OfflineManager } from './offline';
 import { VideoTools } from './video-tools';
 import { CleanShare } from './clean-share';
@@ -22,6 +24,7 @@ import { Palette } from './palette';
 import { WebPanels } from './panels';
 import { extractArticle, readerUrl } from './reader';
 import { togglePip } from './pip';
+import { SyncManager } from './sync/manager';
 import {
   Event,
   GROUP_COLORS,
@@ -69,6 +72,8 @@ const DEFAULT_PREFS: Prefs = {
   askWhereToSave: false,
   downloadConnections: 8,
   maxDownloads: 4,
+  downloadSpeedLimit: 0,
+  downloadHours: { on: false, from: '01:00', to: '07:00' },
   torrents: true,
   videoQuality: 720,
   videoSubtitles: true,
@@ -161,6 +166,8 @@ export class Browser {
   private started = false;
   /** Plugin hooks run for every window, now and as more open (see MainContext.onWindow). */
   private readonly windowHooks: ((win: BrowserWindow) => void)[] = [];
+  /** What plugin-owned commands do (see MainContext.onCommand). */
+  private readonly pluginCommands = new Map<CommandId, () => void>();
   /** Plugin surfaces in this build, by mode. */
   private readonly surfaces = new Map<string, SurfaceSpec>();
 
@@ -175,6 +182,7 @@ export class Browser {
   readonly cleanShare: CleanShare;
   readonly screenshotGuard: ScreenshotGuard;
   readonly panels: WebPanels;
+  readonly sync: SyncManager;
   private readonly sleepTimer: NodeJS.Timeout;
   private readonly menuDeps: ContextMenuDeps;
 
@@ -211,6 +219,8 @@ export class Browser {
       () => (this.wins.length && !this.mw.win.isDestroyed() ? this.mw.win : null),
       (partition) => (partition ? session.fromPartition(partition) : session.defaultSession),
     );
+    this.downloads.setSpeedLimit(this.getPrefs().downloadSpeedLimit);
+    this.downloads.onNotice = (text) => this.notice(text);
     this.videoTools = new VideoTools(send);
     this.cleanShare = new CleanShare(() => this.wins.map((w) => w.mw.win), send);
     this.screenshotGuard = new ScreenshotGuard(() => this.wins.map((w) => w.mw.win));
@@ -298,6 +308,25 @@ export class Browser {
       },
     });
 
+    // Sync with the Android app (off until switched on in Settings).
+    this.sync = new SyncManager({
+      emit: send,
+      profiles: this.profiles,
+      sessions: this.sessions,
+      search: this.search,
+      panels: this.panels,
+      library: (id) => this.libraryFor(id),
+      openTabs: () => this.snapshotAll(),
+      profilesChanged: () => {
+        this.send(Event.ProfilesChanged, this.profilesState());
+        for (const w of this.wins) this.sendTo(w, Event.TabsChanged, w.tabs.list());
+      },
+      openSent: (tabs, from) => {
+        for (const t of tabs) this.tabs.newTab(t.url, { background: true });
+        this.notice(tabs.length === 1 ? `Page from ${from} opened in a new tab` : `${tabs.length} pages from ${from} opened in new tabs`);
+      },
+    });
+
     // Sleeping tabs: every minute, unload background tabs unused for the chosen time.
     this.sleepTimer = setInterval(() => {
       for (const w of this.wins) w.tabs.sleepIdle(this.getPrefs().tabSleepMinutes);
@@ -320,6 +349,7 @@ export class Browser {
       void this.extensions.init();   // async: Web Store + restore installed extensions
       this.downloads.init();         // continue downloads interrupted by the last exit
       this.offline.init();           // …and offline saves
+      this.sync.init();              // phones can sync again
       this.started = true;
       for (const hook of this.startHooks) this.runHook(() => hook());
     });
@@ -866,6 +896,23 @@ export class Browser {
     for (const w of this.wins) this.runHook(() => hook(w.mw.win));
   }
 
+  /** MainContext.onCommand: a plugin says what its shortcut / palette command does. */
+  onCommand(id: CommandId, handler: () => void): void {
+    this.pluginCommands.set(id, handler);
+  }
+
+  runPluginCommand(id: CommandId): void {
+    const handler = this.pluginCommands.get(id);
+    if (handler) this.runHook(handler);
+  }
+
+  /** MainContext.activePage: the page on screen in the window in use. */
+  activePage(): { url: string; private: boolean } | null {
+    const wc = this.tabs.activeWebContents;
+    if (!wc || wc.isDestroyed()) return null;
+    return { url: wc.getURL(), private: !!this.contextOf(wc)?.private };
+  }
+
   /** A plugin hook that throws must never take the browser down with it. */
   private runHook(fn: () => void): void {
     try {
@@ -1153,6 +1200,7 @@ export class Browser {
           ? { label: 'Open in split view with current tab', click: () => tabs.splitWith(active.id, id) }
           : { label: 'Open in split view', ...keys('tab.split'), click: () => tabs.toggleSplit() },
       { label: 'Put to sleep', ...keys('tab.sleep'), enabled: !state.active && !state.sleeping && partner == null, click: () => tabs.sleep(id) },
+      ...this.sendToMenu(state.private ? '' : state.url, state.title),
       { type: 'separator' },
       { label: 'Close', ...keys('tab.close'), click: () => tabs.closeTab(id) },
       { label: 'Close other tabs', enabled: list.some((t) => t.id !== id && !t.pinned), click: () => tabs.closeOthers(id) },
@@ -1161,6 +1209,17 @@ export class Browser {
       { label: 'Reopen closed tab', ...keys('tab.reopenClosed'), enabled: tabs.canReopen, click: () => tabs.reopenClosed() },
     ];
     Menu.buildFromTemplate(template).popup({ window: this.mw.win });
+  }
+
+  /** "Send to Pixel 9": a page to a paired phone, which opens it the next time it syncs. */
+  private sendToMenu(url: string, title: string): MenuItemConstructorOptions[] {
+    if (!/^https?:/i.test(url)) return [];
+    return this.sync.devices().map((d) => ({
+      label: `Send to ${d.name}`,
+      click: () => {
+        if (this.sync.sendTab(d.id, url, title)) this.notice(`Sent. It opens on ${d.name} the next time Bro is open there.`);
+      },
+    }));
   }
 
   /** Put a tab in a new group and let the user name it straight away (Chrome does this). */
@@ -1263,7 +1322,7 @@ export class Browser {
       mode: 'all',
       tabs: this.tabs.list(),
       closed: this.tabs.closedTabs(),
-      commands: COMMANDS.filter((c) => c.id !== 'app.palette').map((c) => ({
+      commands: COMMANDS.filter((c) => c.id !== 'app.palette' && this.shortcuts.isAvailable(c.id)).map((c) => ({
         id: c.id,
         label: c.label,
         keys: this.shortcuts.accelFor(c.id) ?? '',
@@ -1459,6 +1518,9 @@ export class Browser {
     if (typeof p.maxDownloads === 'number' && Number.isFinite(p.maxDownloads)) {
       next.maxDownloads = Math.min(10, Math.max(1, Math.round(p.maxDownloads)));
     }
+    if (typeof p.downloadSpeedLimit === 'number' && SPEED_LIMITS.includes(p.downloadSpeedLimit)) next.downloadSpeedLimit = p.downloadSpeedLimit;
+    const hours = p.downloadHours;
+    if (hours && isTime(hours.from) && isTime(hours.to)) next.downloadHours = { on: hours.on === true, from: hours.from, to: hours.to };
     if (typeof p.torrents === 'boolean') next.torrents = p.torrents;
     if (typeof p.videoQuality === 'number' && VIDEO_QUALITIES.some(([q]) => q === p.videoQuality)) next.videoQuality = p.videoQuality;
     if (typeof p.videoSubtitles === 'boolean') next.videoSubtitles = p.videoSubtitles;
@@ -1472,7 +1534,8 @@ export class Browser {
     if (relayout) for (const w of this.wins) this.layout(w);
     this.send(Event.PrefsChanged, next);
     this.screenshotGuard.setEnabled(next.screenshotGuard); // Linux screenshot guard on/off
-    this.downloads.schedule(); // a higher limit starts queued downloads right away
+    this.downloads.setSpeedLimit(next.downloadSpeedLimit);
+    this.downloads.tick(); // a higher limit or other hours: start or hold downloads right away
   }
 
   // --- Downloads ---------------------------------------------------------------
@@ -1556,6 +1619,7 @@ export class Browser {
 
   /** Persist pending writes and release global hotkeys (window closed / app quitting). */
   flush(): void {
+    this.sync.dispose();
     this.prefs.flush();
     for (const lib of this.libraries.values()) lib.flush();
     this.sessions.flush();

@@ -22,6 +22,7 @@ import {
   type OfflineItem,
   type VideoToolsState,
 } from '../shared/ipc-contract';
+import type { DeviceTabs, SyncState } from '../shared/sync';
 import type { ShortcutsState } from '../shared/shortcuts';
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -124,6 +125,9 @@ const api: BroApi = {
   clearDownloads: () => ipcRenderer.send(Channel.ClearDownloads),
   chooseDownloadDir: () => ipcRenderer.invoke(Channel.ChooseDownloadDir) as Promise<string | null>,
   setDownloadPriority: (id, priority) => ipcRenderer.send(Channel.SetDownloadPriority, { id, priority }),
+  setDownloadLimit: (id, limit) => ipcRenderer.send(Channel.SetDownloadLimit, { id, limit }),
+  setDownloadStart: (id, at) => ipcRenderer.send(Channel.SetDownloadStart, { id, at }),
+  continueDownload: (id, url) => ipcRenderer.invoke(Channel.ContinueDownload, { id, url }) as Promise<string | null>,
   addDownload: (url) => ipcRenderer.invoke(Channel.AddDownload, url) as Promise<string | null>,
   openDownloadsFolder: () => ipcRenderer.send(Channel.OpenDownloadsFolder),
   pauseAllDownloads: () => ipcRenderer.send(Channel.PauseAllDownloads),
@@ -136,6 +140,13 @@ const api: BroApi = {
   clearOffline: () => ipcRenderer.send(Channel.ClearOffline),
   getVideoTools: () => ipcRenderer.invoke(Channel.GetVideoTools) as Promise<VideoToolsState>,
   installVideoTools: () => ipcRenderer.send(Channel.InstallVideoTools),
+
+  getSync: () => ipcRenderer.invoke(Channel.GetSync) as Promise<SyncState>,
+  setSyncEnabled: (on) => ipcRenderer.send(Channel.SetSyncEnabled, on),
+  startPairing: () => ipcRenderer.send(Channel.StartPairing),
+  stopPairing: () => ipcRenderer.send(Channel.StopPairing),
+  removeSyncDevice: (id) => ipcRenderer.send(Channel.RemoveSyncDevice, id),
+  getRemoteTabs: () => ipcRenderer.invoke(Channel.GetRemoteTabs) as Promise<DeviceTabs[]>,
 
   onOverlayModeChanged: (cb) => on<boolean>(Event.OverlayModeChanged, cb),
   onCleanShareChanged: (cb) => on<CleanShareState>(Event.CleanShareChanged, cb),
@@ -161,6 +172,8 @@ const api: BroApi = {
   onDownloadsChanged: (cb) => on<DownloadInfo[]>(Event.DownloadsChanged, cb),
   onOfflineChanged: (cb) => on<OfflineItem[]>(Event.OfflineChanged, cb),
   onVideoToolsChanged: (cb) => on<VideoToolsState>(Event.VideoToolsChanged, cb),
+  onSyncChanged: (cb) => on<SyncState>(Event.SyncChanged, cb),
+  onRemoteTabsChanged: (cb) => on<DeviceTabs[]>(Event.RemoteTabsChanged, cb),
 
   // Generic bus: how every plugin UI reaches its main-process half. Only trusted
   // views (chrome/settings/panels/Library tabs) receive this preload, so web

@@ -86,6 +86,7 @@ if (variant === 'full') {
   check('shield counter stays hidden', await C(`document.getElementById('shield').hidden`));
   const rows = await S(`['row-capture', 'row-adblock', 'row-opacity'].map(id => id + ':' + !document.getElementById(id).classList.contains('plugin-off')).join(',')`);
   check('Settings hides the ad-blocking row, keeps screen-share + opacity', rows === 'row-capture:true,row-adblock:false,row-opacity:true', rows);
+  check('no ad-block command in the palette', !(await C(`bro.getPaletteData()`)).commands.some((c) => c.id === 'page.allowAds'));
   const ab = await C(`bro.plugin.invoke('adblock:get').then(() => 'answered', e => e.message)`);
   check('adblock:get has no handler', /No handler registered/.test(ab), ab);
   const pre = await M(`return E.session.defaultSession.getPreloadScripts().map(p => p.filePath.split(/[\\\\/]/).pop())`);

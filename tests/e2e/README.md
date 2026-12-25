@@ -94,9 +94,10 @@ Use a fresh config dir per suite (the suites assume a fresh launch).
 | `profiles-suite.mjs` | Profiles: partitions, isolation, history/bookmarks, extensions, ad blocking, links, menu, downloads; restart + delete + purge |
 | `downloads-suite.mjs` | Segmented engine, pause/resume, retries, changed file, no-range fallback, cancel, private downloads, Library; crash + resume |
 | `offline-suite.mjs` | Save for offline: page + video, conversion, pause/resume, multi-video, guarded HLS/DRM; optional real YouTube |
+| `sync-limits-suite.mjs` | Phone sync (pairing, both directions, removal, off = no port), ads allowed per site, speed limit, download hours, continue with a new link |
 | `plugin-seams-suite.mjs` | Plugin seams. `full`: mode switch built from surfaces, API/Proxy panels shown/hidden, activating or opening a tab returns to Browse, shield + Settings rows. `browser-only`: no mode switch, `setMode` can't reach a missing plugin, no shield / adblock row / `adblock:*` handler / adblock preload; overlay + opacity still work |
 
-Unit tests (no app needed): `node --test "tests/unit/*.test.ts"` (Node 24 runs `.ts` directly).
+Unit tests (no app needed): `npm test` (bundles `tests/unit/*.test.ts`, then runs them with `node --test`).
 
 Last verified (2026-10-15, castlabs Electron 44.5.1): every suite green — main 49 + restore 3,
 private 23, context-menu 12, dead-tab 5, stress 2, library-tab 7, profiles 17 + 4 + 2,

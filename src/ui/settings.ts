@@ -4,6 +4,8 @@
 // hiding, ad blocking, opacity) appear only when that plugin is in the build and
 // talk to it over the generic plugin bus.
 import { PROFILE_COLORS, type AdblockStats, type CleanShareState, type PluginInfo, type Prefs, type ProfilesState, type SearchConfig, type SearchEngine, type VideoToolsState } from '../shared/ipc-contract';
+import type { SyncState } from '../shared/sync';
+import qrcode from './vendor/qrcode.js';
 import { codeToKey, formatAccel, isValidBinding, toAccelerator } from '../shared/keys';
 import { DEFAULT_SEARCH, engineProblem } from '../shared/search';
 import {
@@ -195,6 +197,17 @@ function renderAdblock(s: AdblockStats): void {
   adPill.setAttribute('aria-checked', String(s.enabled));
   adText.textContent = s.enabled ? 'ON' : 'OFF';
   adReload.hidden = !(s.error && !s.loading);
+  $('ad-sites').hidden = s.offSites.length === 0;
+  $('ad-sites-list').replaceChildren(
+    ...s.offSites.map((host) => {
+      const b = document.createElement('button');
+      b.className = 'text-btn';
+      b.textContent = `${host} ✕`;
+      b.title = `Block ads on ${host} again`;
+      b.addEventListener('click', () => bro.plugin.send('adblock:site', { host, allow: false }));
+      return b;
+    }),
+  );
 
   if (s.loading) {
     adDetail.textContent = 'Downloading filter lists…';
@@ -216,6 +229,7 @@ function renderAdblock(s: AdblockStats): void {
 /** adblock plugin: its row shows only when the plugin is in this build. */
 function wireAdblock(): void {
   $('row-adblock').classList.remove('plugin-off');
+  $('ad-sites').classList.remove('plugin-off');
   adPill.addEventListener('click', () => {
     bro.plugin.send('adblock:set', adPill.getAttribute('aria-checked') !== 'true');
   });
@@ -257,6 +271,8 @@ bro.onOverlayModeChanged(renderOverlay);
 
 // --- On startup ------------------------------------------------------------
 const startupRadios = document.querySelectorAll<HTMLInputElement>('input[name="startup"]');
+const dlFrom = $<HTMLInputElement>('dl-from');
+const dlTo = $<HTMLInputElement>('dl-to');
 function renderPrefs(p: Prefs): void {
   startupRadios.forEach((r) => (r.checked = r.value === p.startup));
   $('dl-dir').textContent = p.downloadDir || 'Your Downloads folder';
@@ -266,6 +282,11 @@ function renderPrefs(p: Prefs): void {
   $<HTMLInputElement>('dl-conn').value = String(p.downloadConnections);
   $('dl-conn-val').textContent = String(p.downloadConnections);
   $<HTMLSelectElement>('dl-max').value = String(p.maxDownloads);
+  $<HTMLSelectElement>('dl-speed').value = String(p.downloadSpeedLimit);
+  $('dl-hours').setAttribute('aria-checked', String(p.downloadHours.on));
+  $('dl-hours-text').textContent = p.downloadHours.on ? 'ON' : 'OFF';
+  dlFrom.value = p.downloadHours.from;
+  dlTo.value = p.downloadHours.to;
   $('dl-torrents').setAttribute('aria-checked', String(p.torrents));
   $('dl-torrents-text').textContent = p.torrents ? 'ON' : 'OFF';
   $<HTMLSelectElement>('vid-quality').value = String(p.videoQuality);
@@ -328,7 +349,14 @@ $('dl-ask').addEventListener('click', () =>
 const connSlider = $<HTMLInputElement>('dl-conn');
 connSlider.addEventListener('input', () => ($('dl-conn-val').textContent = connSlider.value));
 connSlider.addEventListener('change', () => bro.setPrefs({ downloadConnections: Number(connSlider.value) }));
+$('dl-speed').addEventListener('change', () => bro.setPrefs({ downloadSpeedLimit: Number($<HTMLSelectElement>('dl-speed').value) }));
 $('dl-max').addEventListener('change', () => bro.setPrefs({ maxDownloads: Number($<HTMLSelectElement>('dl-max').value) }));
+function setHours(on = $('dl-hours').getAttribute('aria-checked') === 'true'): void {
+  if (dlFrom.value && dlTo.value) bro.setPrefs({ downloadHours: { on, from: dlFrom.value, to: dlTo.value } });
+}
+dlFrom.addEventListener('change', () => setHours());
+dlTo.addEventListener('change', () => setHours());
+$('dl-hours').addEventListener('click', () => setHours($('dl-hours').getAttribute('aria-checked') !== 'true'));
 $('dl-torrents').addEventListener('click', () =>
   bro.setPrefs({ torrents: $('dl-torrents').getAttribute('aria-checked') !== 'true' }),
 );
@@ -780,6 +808,98 @@ $<HTMLFormElement>('profile-add').addEventListener('submit', async (ev) => {
 
 bro.onProfilesChanged(renderProfilesSection);
 void bro.getProfiles().then(renderProfilesSection);
+
+// --- Sync with phone ---------------------------------------------------------
+const syncMsg = $('sync-msg');
+let syncState: SyncState | null = null;
+let shownLink = '';
+let pairTimer = 0;
+
+function drawCode(link: string): void {
+  const qr = qrcode(0, 'M');
+  qr.addData(link);
+  qr.make();
+  const n = qr.getModuleCount();
+  const cell = 4;
+  const quiet = 4; // scanners need the white margin, in dark mode too
+  const canvas = $<HTMLCanvasElement>('sync-qr');
+  canvas.width = canvas.height = (n + quiet * 2) * cell;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) g.fillRect((x + quiet) * cell, (y + quiet) * cell, cell, cell);
+}
+
+const ago = (ts: number): string => {
+  const min = Math.floor((Date.now() - ts) / 60_000);
+  return !ts ? 'Not synced yet' : min < 1 ? 'Synced just now' : min < 60 ? `Synced ${min} min ago` : `Last synced ${new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+};
+
+function renderSync(s: SyncState): void {
+  const before = syncState;
+  syncState = s;
+  const pill = $('sync-pill');
+  pill.setAttribute('aria-checked', String(s.enabled));
+  $('sync-text').textContent = s.enabled ? 'ON' : 'OFF';
+  $('sync-detail').textContent = !s.enabled
+    ? 'Off. Nothing on this computer is reachable from the network.'
+    : s.error
+      ? `Couldn’t start: ${s.error}`
+      : !s.running
+        ? 'Starting…'
+        : s.addresses.length
+          ? `On as “${s.name}” at ${s.addresses[0]}:${s.port}`
+          : 'On, but this computer isn’t connected to a network.';
+  $('sync-pair-row').hidden = !s.running || !!s.pairing;
+
+  const list = $('sync-devices');
+  list.hidden = !s.devices.length;
+  list.replaceChildren(
+    ...s.devices.map((d) =>
+      h(
+        'div',
+        { className: 'row' },
+        h('div', { className: 'row-label' }, h('strong', { textContent: d.name }), h('small', { textContent: ago(d.lastSync) })),
+        h('button', {
+          className: 'text-btn',
+          textContent: 'Remove',
+          onclick: () => {
+            if (confirm(`Stop syncing with ${d.name}? What it already has stays on it.`)) bro.removeSyncDevice(d.id);
+          },
+        }),
+      ),
+    ),
+  );
+
+  $('sync-code').hidden = !s.pairing;
+  clearInterval(pairTimer);
+  if (s.pairing) {
+    if (shownLink !== s.pairing.link) drawCode((shownLink = s.pairing.link));
+    const { expires } = s.pairing;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+      $('sync-expires').textContent = `Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    };
+    tick();
+    pairTimer = window.setInterval(tick, 1000);
+  } else shownLink = '';
+
+  const added = before && s.devices.find((d) => !before.devices.some((x) => x.id === d.id));
+  if (added) flash(syncMsg, `Paired with ${added.name}.`);
+  else if (s.pairing) flash(syncMsg, '');
+}
+
+$('sync-pill').addEventListener('click', () => bro.setSyncEnabled(!syncState?.enabled));
+$('sync-pair').addEventListener('click', () => bro.startPairing());
+$('sync-cancel').addEventListener('click', () => bro.stopPairing());
+$('sync-copy').addEventListener('click', async () => {
+  if (!syncState?.pairing) return;
+  await navigator.clipboard.writeText(syncState.pairing.link);
+  flash(syncMsg, 'Copied. On your phone: menu → Sync → Enter code.');
+});
+bro.onSyncChanged(renderSync);
+void bro.getSync().then(renderSync);
 
 // --- Your data -------------------------------------------------------------
 const dataMsg = $('data-msg');

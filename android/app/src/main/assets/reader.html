@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="{{lang}}" dir="{{dir}}" data-theme="auto" data-font="serif">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; media-src https: http:; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style nonce="{{nonce}}">
+:root { --size: 18px; --bg: #fff; --text: #1d1d1f; --muted: #6e6e73; --link: #0a5ad4; --rule: #e5e5ea; }
+:root[data-theme="sepia"] { --bg: #f6efe2; --text: #3b2f22; --muted: #7c6a55; --link: #8a4b0f; --rule: #e3d6bf; }
+:root[data-theme="dark"] { --bg: #1c1c1e; --text: #e5e5e7; --muted: #98989d; --link: #7ab1ff; --rule: #38383a; }
+@media (prefers-color-scheme: dark) { :root[data-theme="auto"] { --bg: #1c1c1e; --text: #e5e5e7; --muted: #98989d; --link: #7ab1ff; --rule: #38383a; } }
+html { background: var(--bg); color: var(--text); }
+body { margin: 0; padding: 20px 20px 104px; font: var(--size)/1.65 "Noto Serif", Georgia, serif; overflow-wrap: break-word; }
+:root[data-font="sans"] body { font-family: Roboto, system-ui, sans-serif; }
+main { max-width: 680px; margin: 0 auto; }
+header { margin-bottom: 1.6em; padding-bottom: 1.1em; border-bottom: 1px solid var(--rule); }
+.meta { color: var(--muted); font: 14px/1.4 system-ui, sans-serif; margin-bottom: .6em; }
+h1 { font-size: 1.6em; line-height: 1.22; margin: 0; }
+a { color: var(--link); }
+img, video, figure, iframe { max-width: 100%; height: auto; }
+figure { margin: 1.4em 0; }
+figcaption, small { color: var(--muted); font-size: .8em; }
+pre, code { font: .85em/1.5 monospace; }
+pre { overflow-x: auto; padding: 1em; border: 1px solid var(--rule); border-radius: 8px; }
+blockquote { margin: 1.2em 0; padding-left: 1em; border-left: 3px solid var(--rule); color: var(--muted); }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+td, th { border: 1px solid var(--rule); padding: .3em .6em; }
+.bar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 5px; background: var(--bg); border: 1px solid var(--rule); border-radius: 26px; box-shadow: 0 4px 18px rgba(0,0,0,.18); }
+.bar button { border: 0; background: transparent; color: var(--text); min-width: 44px; height: 44px; border-radius: 22px; font: 16px system-ui, sans-serif; }
+.bar button:active { background: var(--rule); }
+.bar i { display: block; width: 22px; height: 22px; margin: 0 auto; border-radius: 50%; border: 1px solid var(--muted); box-sizing: border-box; }
+.light i { background: #fff; } .sepia i { background: #f6efe2; } .dark i { background: #1c1c1e; }
+</style>
+</head>
+<body>
+<main>
+<header><div class="meta">{{meta}}</div><h1>{{title}}</h1></header>
+<article>{{content}}</article>
+</main>
+<nav class="bar" aria-label="Reader settings">
+<button data-act="smaller" aria-label="Smaller text">A−</button>
+<button data-act="bigger" aria-label="Bigger text">A+</button>
+<button data-act="font" aria-label="Serif or sans-serif">Aa</button>
+<button class="light" data-theme="light" aria-label="Light"><i></i></button>
+<button class="sepia" data-theme="sepia" aria-label="Sepia"><i></i></button>
+<button class="dark" data-theme="dark" aria-label="Dark"><i></i></button>
+</nav>
+<script nonce="{{nonce}}">
+(() => {
+  const root = document.documentElement;
+  let size = 18;
+  document.querySelector('.bar').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.theme) root.dataset.theme = b.dataset.theme;
+    if (b.dataset.act === 'smaller') size = Math.max(13, size - 2);
+    if (b.dataset.act === 'bigger') size = Math.min(32, size + 2);
+    if (b.dataset.act === 'font') root.dataset.font = root.dataset.font === 'serif' ? 'sans' : 'serif';
+    root.style.setProperty('--size', size + 'px');
+  });
+})();
+</script>
+</body>
+</html>

@@ -24,6 +24,7 @@
       <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
       <symbol id="i-magnet" viewBox="0 0 24 24"><path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="m5 8 4 4"/><path d="m12 15 4 4"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
     </svg>
 
     <header class="page-head">
@@ -46,6 +47,7 @@
         <button id="tab-sessions" class="lib-tab"><svg class="ico"><use href="#i-tabs" /></svg>Sessions</button>
         <button id="tab-downloads" class="lib-tab"><svg class="ico"><use href="#i-download" /></svg>Downloads<span id="nav-dl-count" class="nav-count" hidden></span></button>
         <button id="tab-offline" class="lib-tab"><svg class="ico"><use href="#i-offline" /></svg>Offline videos</button>
+        <button id="tab-devices" class="lib-tab"><svg class="ico"><use href="#i-phone" /></svg>Other devices</button>
       </nav>
 
       <main class="page-main">
@@ -82,6 +84,27 @@
         </div>
       </main>
     </div>
+
+    <dialog id="dl-opts" class="dl-opts" aria-labelledby="dl-opts-name">
+      <h3 id="dl-opts-name"></h3>
+      <label id="dl-opts-speed" class="dl-opt"><span>Speed limit</span><select id="dl-opts-limit" class="select"></select></label>
+      <div class="dl-opt">
+        <label for="dl-opts-at">Start at</label>
+        <input id="dl-opts-at" class="field" type="datetime-local" />
+        <button id="dl-opts-later" class="link-btn">Start then</button>
+      </div>
+      <form id="dl-opts-link" autocomplete="off">
+        <label for="dl-opts-url">Continue with a new link</label>
+        <small>Link expired? Open the page it came from, copy the download link again and paste it here. <span id="dl-opts-kept"></span></small>
+        <div class="dl-opt">
+          <input id="dl-opts-url" class="field grow" type="text" spellcheck="false" placeholder="https://…" />
+          <button type="submit" class="text-btn accent">Continue</button>
+        </div>
+        <button type="button" id="dl-opts-page" class="link-btn">Open the page</button>
+      </form>
+      <p id="dl-opts-msg" class="form-msg" role="status"></p>
+      <div class="dl-opts-end"><button id="dl-opts-close" class="text-btn">Close</button></div>
+    </dialog>
 
     <script src="library.js"></script>
   </body>

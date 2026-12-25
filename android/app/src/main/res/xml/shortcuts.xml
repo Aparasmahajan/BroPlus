@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new" android:icon="@drawable/ic_add" android:shortcutShortLabel="@string/new_tab">
+        <intent android:action="app.bro.browser.NEW_TAB" android:targetClass="app.bro.browser.MainActivity" android:targetPackage="app.bro.browser" />
+    </shortcut>
+    <shortcut android:shortcutId="private" android:icon="@drawable/ic_private" android:shortcutShortLabel="@string/new_private_tab">
+        <intent android:action="app.bro.browser.NEW_PRIVATE_TAB" android:targetClass="app.bro.browser.MainActivity" android:targetPackage="app.bro.browser" />
+    </shortcut>
+</shortcuts>

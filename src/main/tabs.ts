@@ -94,7 +94,7 @@ const isStartUrl = (url: string) => url.startsWith('file://') && url.includes('s
 
 /** Bro's Library (Downloads, Offline, History…) as a page in a tab, like chrome://downloads. */
 const LIBRARY_URL = pathToFileURL(join(__dirname, '../ui/library.html')).href;
-const LIBRARY_VIEWS = ['downloads', 'offline', 'history', 'bookmarks', 'sessions'];
+const LIBRARY_VIEWS = ['downloads', 'offline', 'history', 'bookmarks', 'sessions', 'devices'];
 const isLibraryUrl = (url: string) => url.startsWith(LIBRARY_URL);
 export const libraryAddress = (view: string) => `bro://${view}`;
 /** What the address bar shows: bro://offline instead of a long file:// path. */
@@ -1091,7 +1091,8 @@ export class TabManager {
   }
 
   private wire(tab: Tab): void {
-    const wc = tab.view.webContents;
+    const view = tab.view;
+    const wc = view.webContents;
     // Listeners go through listen/listenOnce so `unwire` can take them all off again when the
     // tab moves to another window (whose TabManager wires it afresh).
     type Fn = (...args: any[]) => void; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -1118,7 +1119,8 @@ export class TabManager {
     // from outside: drop the tab, or every later tab list would touch a dead view.
     listenOnce('destroyed', () => {
       // A sleeping tab swaps its view out on purpose; only a view still in use closes the tab.
-      if (!this.windowClosing && tab.view.webContents === wc) this.closeTab(tab.id);
+      // (Compare views: a view's webContents is already undefined here.)
+      if (!this.windowClosing && tab.view === view) this.closeTab(tab.id);
     });
 
     // Private tabs leave no history.

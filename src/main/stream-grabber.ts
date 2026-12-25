@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
+import { downloadLimiter } from './rate-limit';
 
 /**
  * Downloads the stream a page is playing through Chromium's own network stack:
@@ -469,8 +470,14 @@ async function download(
         stall = setTimeout(() => fail(new Error('Connection stalled')), STALL_MS);
         if (ctx.stopped()) return fail(new Error('stopped'));
         stream.pause();
+        const wait = downloadLimiter.take(c.length);
+        if (wait > 0) {
+          clearTimeout(stall);
+          stall = setTimeout(() => fail(new Error('Connection stalled')), STALL_MS + wait);
+        }
         chain = chain
           .then(() => fh.write(c))
+          .then(() => (wait > 0 ? new Promise<void>((r) => setTimeout(r, wait)) : undefined))
           .then(() => {
             written += c.length;
             onBytes(c.length);

@@ -16,6 +16,7 @@
 //                    side effects, just exports.
 
 import type { App, BrowserWindow, IpcMain, Session } from 'electron';
+import type { CommandId } from '../shared/shortcuts';
 
 /** A top-level mode a plugin contributes (shown in the chrome mode switch). */
 export interface SurfaceSpec {
@@ -77,6 +78,17 @@ export interface MainContext {
 
   /** Open a URL in a new browser tab (and show the Browse surface). */
   openTab(url: string): void;
+
+  /** The page in the active tab of the window in use (null = none). */
+  activePage(): { url: string; private: boolean } | null;
+  /** Reload the active tab. */
+  reloadPage(): void;
+  /** Show a short message in the toolbar. */
+  notice(text: string): void;
+  /** Open Settings, scrolled to a section id. */
+  openSettings(section: string): void;
+  /** What a command tagged with this plugin's id in shared/shortcuts.ts does. */
+  onCommand(id: CommandId, handler: () => void): void;
 
   /**
    * Tiny service registry so plugins can cooperate without importing each

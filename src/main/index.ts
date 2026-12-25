@@ -56,12 +56,14 @@ if (!gotLock) {
     window: [] as Parameters<MainContext['onWindow']>[0][],
     session: [] as Parameters<MainContext['onSession']>[0][],
     started: [] as (() => void)[],
+    command: [] as Parameters<MainContext['onCommand']>[],
   };
   const services = new Map<string, unknown>();
   const replayHooks = (b: Browser) => {
     for (const h of hooks.window) b.onWindow(h);
     for (const h of hooks.session) b.onSession(h);
     for (const h of hooks.started) b.onStarted(h);
+    for (const [id, h] of hooks.command) b.onCommand(id, h);
   };
 
   const pluginIds = new Set(activePlugins.map((p) => p.manifest.id));
@@ -109,6 +111,14 @@ if (!gotLock) {
       openTab: (url) => {
         cur().showBrowse();
         cur().tabs.newTab(url);
+      },
+      activePage: () => cur().activePage(),
+      reloadPage: () => cur().tabs.reload(),
+      notice: (text) => cur().notice(text),
+      openSettings: (section) => cur().openSettingsAt(section),
+      onCommand: (id, handler) => {
+        hooks.command.push([id, handler]);
+        cur().onCommand(id, handler);
       },
       provide: (name, service) => void services.set(name, service),
       lookup: <T,>(name: string) => services.get(name) as T | undefined,

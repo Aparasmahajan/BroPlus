@@ -1,5 +1,5 @@
 // Unit tests for the crash-safe writer behind JsonStore.
-// Run with: node --test tests/unit/   (Node 24 runs .ts directly)
+// Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';

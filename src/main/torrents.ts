@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { RateLimiter } from './rate-limit';
 
 /** The slice of WebTorrent's Torrent that Bro uses (the package ships no types). */
 interface Torrent {
@@ -16,12 +17,19 @@ interface Torrent {
   torrentFile?: Uint8Array;
   on(event: 'metadata' | 'done' | 'ready', cb: () => void): void;
   on(event: 'error', cb: (err: Error | string) => void): void;
+  on(event: 'wire', cb: (wire: Wire) => void): void;
   destroy(opts: { destroyStore: boolean }, cb?: (err?: Error) => void): void;
+}
+
+/** One peer's connection: a stream, so whoever holds back `done` slows the peer down. */
+interface Wire {
+  _write(data: Uint8Array, done: (err?: Error | null) => void): void;
 }
 
 interface Client {
   add(id: string | Uint8Array, opts: { path: string }): Torrent;
   on(event: 'error', cb: (err: Error | string) => void): void;
+  throttleDownload(rate: number): void; // bytes/s, -1 = no limit
   destroy(cb?: (err?: Error) => void): void;
 }
 
@@ -43,14 +51,22 @@ const TICK_MS = 1000;
  */
 export class TorrentEngine {
   private client: Promise<Client> | null = null;
+  private speedLimit = 0;
   private readonly running = new Map<string, { t: Torrent; tick: NodeJS.Timeout }>();
   readonly metaDir = join(app.getPath('userData'), 'torrents');
+
+  /** Bytes per second for all torrents together, 0 = no limit. */
+  setSpeedLimit(rate: number): void {
+    this.speedLimit = rate;
+    void this.client?.then((c) => c.throttleDownload(rate > 0 ? rate : -1)).catch(() => {});
+  }
 
   private getClient(): Promise<Client> {
     this.client ??= import('webtorrent').then(({ default: WebTorrent }) => {
       const c = new WebTorrent() as Client;
       // Torrent errors also surface here when a torrent has no listener — never let them throw.
       c.on('error', (e) => console.warn('[torrent]', errText(e)));
+      if (this.speedLimit > 0) c.throttleDownload(this.speedLimit);
       return c;
     });
     return this.client;
@@ -61,7 +77,7 @@ export class TorrentEngine {
   }
 
   /** Start (or continue) a torrent. `source` is a magnet link or the path of a saved .torrent file. */
-  async start(id: string, source: string, dir: string, keepMeta: boolean, on: TorrentEvents): Promise<void> {
+  async start(id: string, source: string, dir: string, keepMeta: boolean, limiter: RateLimiter, on: TorrentEvents): Promise<void> {
     if (this.running.has(id)) return;
     let client: Client;
     let input: string | Uint8Array = source;
@@ -79,6 +95,14 @@ export class TorrentEngine {
       on.progress({ received: t.downloaded, total: t.ready ? t.length : -1, speed: t.downloadSpeed, peers: t.numPeers });
     }, TICK_MS);
     this.running.set(id, { t, tick });
+    // WebTorrent only knows one limit for all torrents: this one's own is kept here.
+    t.on('wire', (wire) => {
+      const write = wire._write;
+      wire._write = (data, done) => {
+        const wait = limiter.take(data.length);
+        write.call(wire, data, wait > 0 ? (err) => void setTimeout(done, wait, err) : done);
+      };
+    });
 
     t.on('metadata', () => {
       // Private-tab torrents leave nothing in Bro's data folder.

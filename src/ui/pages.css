@@ -325,3 +325,25 @@ button.dl-name:hover { text-decoration: underline; }
 
 /* Settings rows owned by a plugin that is not in this build (stays hidden, even while searching). */
 .plugin-off { display: none !important; }
+
+/* Sync with phone: the pairing code. */
+.sync-code { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; padding: 16px 20px; border-top: 1px solid var(--border); }
+.sync-code canvas { width: 220px; height: 220px; border-radius: 10px; image-rendering: pixelated; }
+.sync-code-side { flex: 1; min-width: 220px; font-size: 13px; }
+.sync-code-side p { margin: 0 0 8px; }
+.sync-code-side .muted { color: var(--muted); }
+.sync-code-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+.site-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* Options of one download */
+.dl-opts { width: min(480px, calc(100vw - 40px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); }
+.dl-opts::backdrop { background: rgb(0 0 0 / 0.45); }
+.dl-opts h3 { margin: 0 0 14px; font-size: 15px; overflow-wrap: anywhere; }
+.dl-opts form { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.dl-opts small { display: block; margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
+.dl-opt { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.dl-opt[hidden] { display: none; }
+.dl-opt > span, .dl-opt > label { width: 84px; flex: none; }
+.dl-opts .form-msg { padding: 8px 0 0; }
+.dl-opts-end { display: flex; justify-content: flex-end; margin-top: 12px; }
