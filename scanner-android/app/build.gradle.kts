@@ -18,10 +18,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Debug-signed by default so your own device installs it; see android/keystore for a real key.
+            // R8 is left off on purpose: the engine reaches the Kotlin bridge by name from JavaScript
+            // and (de)serializes findings by field name, so obfuscation is a needless runtime risk.
+            isMinifyEnabled = false
+            // Debug-signed so your own device installs it; supply a real key to publish an APK.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

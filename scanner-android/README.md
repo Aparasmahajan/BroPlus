@@ -28,4 +28,9 @@ cd scanner-android && ./gradlew assembleDebug
 ```
 `./gradlew testDebugUnitTest` runs the engine against a planted server (needs Node on PATH).
 
+## Prebuilt APK
+A debug-signed release build is committed at `broplus-0.1.0.apk` (built with R8 off, so it
+behaves exactly as tested). Sideload it with `adb install broplus-0.1.0.apk`, or rebuild
+your own with the steps above.
+
 Not a Play-Store app; sideload the APK. Use it only on systems you own or are authorized to test.
