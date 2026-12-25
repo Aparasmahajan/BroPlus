@@ -1,0 +1,118 @@
+/* Scanner panel. Leans on the shared panel styles (styles.css); only the scan-specific bits here. */
+.scan-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sc-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, #2a2a2a);
+}
+.sc-bar-2 {
+  border-bottom: 1px solid var(--border, #2a2a2a);
+}
+.sc-bar .url {
+  flex: 1;
+  min-width: 0;
+}
+.sc-bar .scope {
+  flex: 1;
+  min-width: 0;
+}
+.sc-bar .grow {
+  flex: 1;
+}
+
+.sc-summary {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  flex-wrap: wrap;
+}
+.sc-chip,
+.sc-tag {
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+.sc-chip {
+  background: var(--chip, #1e1e1e);
+  color: var(--muted, #aaa);
+}
+.sc-chip.high,
+.sc-tag.high {
+  background: #5a0d16;
+  color: #ffb3bd;
+}
+.sc-chip.medium,
+.sc-tag.medium {
+  background: #5a3b0d;
+  color: #ffd9a0;
+}
+.sc-chip.low,
+.sc-tag.low {
+  background: #44470d;
+  color: #eef0a0;
+}
+.sc-chip.info,
+.sc-tag.info {
+  background: #26323a;
+  color: #a9c7d6;
+}
+
+.sc-list {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 10px 16px;
+}
+.sc-empty {
+  color: var(--muted, #888);
+  padding: 20px 4px;
+  max-width: 60ch;
+  line-height: 1.5;
+}
+
+.sc-item {
+  border: 1px solid var(--border, #2a2a2a);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+}
+.sc-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sc-title {
+  font-weight: 600;
+}
+.sc-url {
+  color: var(--muted, #8aa);
+  font-size: 12px;
+  word-break: break-all;
+}
+.sc-evidence {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  background: var(--code-bg, #141414);
+  border-radius: 6px;
+  font: 12px/1.4 ui-monospace, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 8em;
+  overflow: auto;
+}
+.sc-fix {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted, #bbb);
+}

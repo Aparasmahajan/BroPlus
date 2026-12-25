@@ -1,7 +1,7 @@
 // proxy — SURFACE plugin (Burp-class intercepting proxy). Contributes the
 // 'proxy' mode + panel and wires the mockttp engine's IPC. Depends on `diff`.
 import type { BroPlugin, MainContext } from '../../core/plugin';
-import type { HttpRequest } from '../../shared/http-model';
+import type { HttpExchange, HttpRequest } from '../../shared/http-model';
 import type { ProxyService } from '../../shared/services';
 import { ProxyEngine } from './engine';
 
@@ -17,10 +17,14 @@ const plugin: BroPlugin = {
 
   registerMain(ctx: MainContext): void {
     const engine = new ProxyEngine(ctx.session, ctx.configDir);
-    engine.onExchange = (ex) => ctx.sendToUi('proxy:exchange', ex);
+    const listeners = new Set<(ex: HttpExchange) => void>();
+    engine.onExchange = (ex) => {
+      ctx.sendToUi('proxy:exchange', ex);
+      for (const l of listeners) l(ex); // e.g. the scanner, for passive analysis
+    };
     engine.onPaused = (p) => ctx.sendToUi('proxy:paused', p);
     engine.onReleased = (holdId) => ctx.sendToUi('proxy:released', holdId);
-    // Other plugins (the API client's "send through proxy") find the live proxy here.
+    // Other plugins (the API client's "send through proxy", the scanner's passive pass) find the live proxy here.
     ctx.provide<ProxyService>('proxy', {
       get running() {
         return engine.running;
@@ -29,6 +33,10 @@ const plugin: BroPlugin = {
         return engine.port;
       },
       caPem: () => engine.caCertPem(),
+      onExchange: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
     });
 
     ctx.ipc.handle('proxy:status', () => ({

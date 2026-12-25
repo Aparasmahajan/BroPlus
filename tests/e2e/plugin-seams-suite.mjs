@@ -27,11 +27,11 @@ const panel = async (html) => (await panels()).find((p) => p.html === html);
 const tabs = () => C(`bro.listTabs()`);
 
 if (variant === 'full') {
-  check('full build ships every plugin', ['overlay-hiding', 'opacity', 'api-client', 'proxy', 'diff', 'adblock'].every((i) => ids.includes(i)), ids.join(','));
+  check('full build ships every plugin', ['overlay-hiding', 'opacity', 'api-client', 'proxy', 'diff', 'adblock', 'scanner'].every((i) => ids.includes(i)), ids.join(','));
 
   // --- mode switch is built from the surfaces in this build ---------------------------
   const btns = await waitFor(() => C(`(() => { const s = document.getElementById('mode-switch'); return !s.hidden && [...s.querySelectorAll('.mode-btn')].map(b => b.dataset.mode + (b.classList.contains('active') ? '*' : '')).join(',') })()`), 10000);
-  check('mode switch shows Browse + API + Proxy, Browse active', btns === 'browse*,api,proxy', String(btns));
+  check('mode switch shows Browse + API + Proxy + Scan, Browse active', btns === 'browse*,api,proxy,scan', String(btns));
   check('no panel exists before its first use', (await panels()).length === 0, JSON.stringify(await panels()));
 
   // --- switching modes shows/hides panels ----------------------------------------------

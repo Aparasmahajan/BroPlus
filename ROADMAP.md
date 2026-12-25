@@ -25,6 +25,12 @@ Legend: ✅ done · 🟡 partial · ◻ to do.
   keeps repeated headers and unpacks answers; localhost is captured; only certificates made by its
   own CA are trusted; CA key readable by the user only; stopping restores the system proxy settings.
   ◻ remaining: profile and private tabs (see above).
+- **Scanner (research)** — 🟡 in progress (2026-12-25): a `scanner` plugin adds a **Scan**
+  surface. Passive checks (security headers, cookie flags, mixed content, version and error/
+  listing leaks) run over hosts you mark authorized and over in-scope proxy traffic; findings
+  de-duplicate and export as JSON / Markdown / HTML for the paper. Active requests are gated on
+  an explicit per-host authorization. ◻ remaining: retire.js for vulnerable JS libraries, a
+  crawler, optional nuclei templates, then active probes (XSS/SQLi/redirect) behind the gate.
 - **Phase 0 Foundation** — ✅ done (browser + plugin host + build-time selection).
 - **Postman feature set** — ✅ done (2026-10-15): see PLUGINS.md → api-client. ◻ remaining: pm.sendRequest, CryptoJS/xml2Json in scripts, Digest/AWS/NTLM auth, OAuth 2 auth-code + PKCE (needs a browser hop), WebSocket/gRPC requests, mock servers, drag-and-drop reorder in the tree.
 - **Phase 1 API client** — ✅ done (builder, params/headers/auth/body, `{{vars}}`,

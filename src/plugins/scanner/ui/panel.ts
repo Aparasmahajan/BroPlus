@@ -1,0 +1,139 @@
+// Scanner panel. Collects findings from the main-process engine (active scans you
+// authorize + passive checks over proxy traffic) and draws them, grouped by severity,
+// with an exportable report. The bus (window.bro.plugin) is the only way to main.
+import { type Finding, type Severity, SEVERITIES, countBySeverity, sortFindings } from '../../../shared/scan';
+
+interface State {
+  findings: Finding[];
+  scope: string[];
+  authorized: string[];
+  proxyRunning: boolean;
+}
+
+const bro = window.bro;
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id}`);
+  return el as T;
+};
+
+let findings: Finding[] = [];
+let proxyRunning = false;
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '';
+  }
+};
+
+function setStatus(text: string): void {
+  $('status').textContent = text;
+}
+
+// --- rendering --------------------------------------------------------------
+function render(): void {
+  const n = countBySeverity(findings);
+  $('summary').replaceChildren(
+    ...SEVERITIES.map((s) => {
+      const chip = document.createElement('span');
+      chip.className = `sc-chip ${s}`;
+      chip.textContent = `${n[s]} ${s}`;
+      return chip;
+    }),
+  );
+
+  const list = $('list');
+  if (!findings.length) {
+    list.innerHTML = `<div class="sc-empty">No findings yet. ${proxyRunning ? '' : 'Tip: start the Proxy so browsing is checked too.'}</div>`;
+    return;
+  }
+  list.replaceChildren(...sortFindings(findings).map(row));
+}
+
+function row(f: Finding): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'sc-item';
+  const head = document.createElement('div');
+  head.className = 'sc-item-head';
+  head.append(tag(f.severity), text('span', 'sc-title', f.title), text('span', 'sc-url', f.url));
+  el.appendChild(head);
+  if (f.evidence) el.appendChild(text('pre', 'sc-evidence', f.evidence));
+  el.appendChild(text('div', 'sc-fix', f.remediation));
+  return el;
+}
+function tag(s: Severity): HTMLElement {
+  return text('span', `sc-tag ${s}`, s);
+}
+function text(tagName: string, className: string, content: string): HTMLElement {
+  const el = document.createElement(tagName);
+  el.className = className;
+  el.textContent = content;
+  return el;
+}
+
+// --- actions ----------------------------------------------------------------
+function applyState(s: State): void {
+  findings = s.findings;
+  proxyRunning = s.proxyRunning;
+  ($('scope') as HTMLInputElement).value = s.scope.join(', ');
+  void refreshAuthorized();
+  render();
+}
+
+async function refreshAuthorized(): Promise<void> {
+  const host = hostOf(($('url') as HTMLInputElement).value);
+  ($('authorized') as HTMLInputElement).checked = !!host && (await bro.plugin.invoke<boolean>('scan:authorized', host));
+}
+
+$('url').addEventListener('input', () => void refreshAuthorized());
+
+$('authorized').addEventListener('change', () => {
+  const host = hostOf(($('url') as HTMLInputElement).value);
+  if (!host) {
+    ($('authorized') as HTMLInputElement).checked = false;
+    setStatus('Type a full http(s) URL first.');
+    return;
+  }
+  bro.plugin.send('scan:authorize', { host, on: ($('authorized') as HTMLInputElement).checked });
+});
+
+$('scan').addEventListener('click', async () => {
+  const url = ($('url') as HTMLInputElement).value.trim();
+  if (!url) return;
+  $('scan').setAttribute('disabled', 'true');
+  setStatus('Scanning…');
+  try {
+    const r = await bro.plugin.invoke<{ added: number } | { error: string }>('scan:run', url);
+    setStatus('error' in r ? r.error : r.added ? `Added ${r.added} finding(s).` : 'No new findings.');
+  } catch (e) {
+    setStatus(String(e));
+  }
+  $('scan').removeAttribute('disabled');
+});
+
+$('scope').addEventListener('change', () => {
+  const list = ($('scope') as HTMLInputElement).value.split(',').map((s) => s.trim()).filter(Boolean);
+  bro.plugin.send('scan:scope-set', list);
+});
+
+$('clear').addEventListener('click', () => {
+  bro.plugin.send('scan:clear');
+  setStatus('Cleared.');
+});
+
+for (const [id, fmt] of [['exp-md', 'md'], ['exp-html', 'html'], ['exp-json', 'json']] as const) {
+  $(id).addEventListener('click', async () => {
+    const r = await bro.plugin.invoke<{ saved?: string; canceled?: boolean; error?: string }>('scan:export', fmt);
+    setStatus(r.error ?? (r.saved ? `Saved ${r.saved}` : 'Export canceled.'));
+  });
+}
+
+bro.plugin.on<Finding[]>('scan:changed', (f) => {
+  findings = f;
+  render();
+});
+
+// --- boot -------------------------------------------------------------------
+void bro.plugin.invoke<State>('scan:state').then(applyState);

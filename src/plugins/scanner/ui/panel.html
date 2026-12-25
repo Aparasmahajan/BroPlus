@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scan</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="scanner.css" />
+  </head>
+  <body class="panel scan-root">
+    <div class="sc-bar">
+      <input id="url" class="url" spellcheck="false" placeholder="https://host.you-may-test.example/path" />
+      <label class="chk" title="Tick only for a host you own or are authorized to test">
+        <input type="checkbox" id="authorized" /> I'm authorized
+      </label>
+      <button id="scan" class="send">Scan</button>
+      <span class="grow"></span>
+      <button id="clear" class="mini-btn">Clear</button>
+      <button id="exp-md" class="mini-btn">Export .md</button>
+      <button id="exp-html" class="mini-btn">Export .html</button>
+      <button id="exp-json" class="mini-btn">Export .json</button>
+    </div>
+
+    <div class="sc-bar sc-bar-2">
+      <input id="scope" class="scope" spellcheck="false" placeholder="scope hosts (comma) — empty = every captured host" />
+      <span id="status" class="time"></span>
+    </div>
+
+    <div id="summary" class="sc-summary"></div>
+    <div id="list" class="sc-list">
+      <div class="sc-empty">
+        Browse an in-scope host with the Proxy running to collect findings passively, or type a URL above,
+        tick “I'm authorized”, and Scan it. This tool only reads responses — it sends no attack payloads.
+      </div>
+    </div>
+
+    <script src="scanner.js"></script>
+  </body>
+</html>
