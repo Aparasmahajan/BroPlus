@@ -1,6 +1,6 @@
 // Proxy panel (Burp-class). Start/stop the MITM proxy, watch the live HTTP
 // history, intercept + edit + forward/drop requests, and resend via Repeater.
-import type { HttpExchange, HttpRequest, Header } from '../../../shared/ipc-contract';
+import type { HttpBody, HttpExchange, HttpRequest, Header } from '../../../shared/ipc-contract';
 
 interface Paused {
   holdId: string;
@@ -21,7 +21,6 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 
 let running = false;
-let currentHold: Paused | null = null;
 
 // --- helpers ---------------------------------------------------------------
 function b64ToText(b64: string): string {
@@ -54,11 +53,30 @@ function textToHeaders(t: string): Header[] {
       return i < 0 ? ([l, ''] as Header) : ([l.slice(0, i).trim(), l.slice(i + 1).trim()] as Header);
     });
 }
+/** Bytes as text, or a note when they aren't text (an image, a font…). */
+function bodyText(b64: string): string {
+  const t = b64ToText(b64);
+  return t.includes('\uFFFD') || t.includes('\0') ? `(binary, ${atob(b64).length.toLocaleString()} bytes)` : pretty(t);
+}
+/** A binary body shows as a note and is sent as it is, unless something is typed instead. */
+function fillBody(id: string, body?: HttpBody): void {
+  const ta = $<HTMLTextAreaElement>(id);
+  ta.dataset.b64 = body?.text == null ? (body?.b64 ?? '') : '';
+  ta.oninput = () => (ta.dataset.b64 = '');
+  ta.value = ta.dataset.b64 ? bodyText(ta.dataset.b64) : (body?.text ?? '');
+}
+function readBody(id: string): HttpBody | undefined {
+  const ta = $<HTMLTextAreaElement>(id);
+  if (ta.dataset.b64) return { kind: 'binary', b64: ta.dataset.b64 };
+  return ta.value ? { kind: 'text', text: ta.value } : undefined;
+}
 function curlOf(ex: HttpExchange): string {
   const r = ex.request;
-  const parts = [`curl -X ${r.method} ${JSON.stringify(r.url)}`];
-  for (const [k, v] of r.headers) parts.push(`-H ${JSON.stringify(`${k}: ${v}`)}`);
-  if (r.body?.text) parts.push(`--data ${JSON.stringify(r.body.text)}`);
+  // Single quotes: in double ones the shell would run $(…) found in a captured URL or header.
+  const q = (t: string) => `'${t.replace(/'/g, `'\\''`)}'`;
+  const parts = [`curl -X ${q(r.method)} ${q(r.url)}`];
+  for (const [k, v] of r.headers) if (k.toLowerCase() !== 'content-length') parts.push(`-H ${q(`${k}: ${v}`)}`);
+  if (r.body?.text) parts.push(`--data-raw ${q(r.body.text)}`);
   return parts.join(' \\\n  ');
 }
 
@@ -145,12 +163,12 @@ function renderDetail(ex: HttpExchange): void {
   const reqText =
     `${ex.request.method} ${ex.request.url}\n` +
     headersToText(ex.request.headers) +
-    (ex.request.body?.text ? `\n\n${ex.request.body.text}` : '');
+    (ex.request.body ? `\n\n${ex.request.body.text ?? bodyText(ex.request.body.b64 ?? '')}` : '');
   const resText = ex.response
     ? `HTTP ${ex.response.status} ${ex.response.statusText} · ${ex.response.timingMs} ms\n` +
       headersToText(ex.response.headers) +
-      `\n\n${pretty(b64ToText(ex.response.body.b64))}`
-    : '(no response — still in flight or dropped)';
+      `\n\n${bodyText(ex.response.body.b64)}`
+    : (ex.meta.notes ?? '(no response)');
 
   d.appendChild(section('Request', reqText));
   d.appendChild(section('Response', resText));
@@ -171,35 +189,45 @@ function section(title: string, body: string): HTMLElement {
 bro.plugin.on<HttpExchange>('proxy:exchange', (ex) => addRow(ex, true));
 
 // --- intercept hold --------------------------------------------------------
-bro.plugin.on<Paused>('proxy:paused', (p) => {
-  currentHold = p;
-  const bar = $('intercept-bar');
-  bar.hidden = false;
-  $('ib-method').textContent = p.exchange.request.method;
-  ($('ib-url') as HTMLInputElement).value = p.exchange.request.url;
-  ($('ib-headers') as HTMLTextAreaElement).value = headersToText(p.exchange.request.headers);
-  ($('ib-body') as HTMLTextAreaElement).value = p.exchange.request.body?.text ?? '';
-});
+/** Requests waiting for a decision; the first one is shown. */
+const queue: Paused[] = [];
+let shown: Paused | null = null;
 
-function closeIntercept(): void {
-  currentHold = null;
-  $('intercept-bar').hidden = true;
+function addHeld(p: Paused): void {
+  if (!queue.some((q) => q.holdId === p.holdId)) queue.push(p);
+  showHeld();
 }
+function showHeld(): void {
+  const p = queue[0] ?? null;
+  $('intercept-bar').hidden = !p;
+  $('ib-count').textContent = queue.length > 1 ? `+${queue.length - 1} waiting` : '';
+  if (p === shown) return; // keep what is being edited
+  shown = p;
+  if (!p) return;
+  const r = p.exchange.request;
+  $('ib-method').textContent = r.method;
+  ($('ib-url') as HTMLInputElement).value = r.url;
+  ($('ib-headers') as HTMLTextAreaElement).value = headersToText(r.headers);
+  fillBody('ib-body', r.body);
+}
+bro.plugin.on<Paused>('proxy:paused', addHeld);
+bro.plugin.on<string>('proxy:released', (holdId) => {
+  const i = queue.findIndex((q) => q.holdId === holdId);
+  if (i >= 0) queue.splice(i, 1);
+  showHeld();
+});
 $('ib-forward').addEventListener('click', () => {
-  if (!currentHold) return;
-  const req: HttpRequest = {
-    method: currentHold.exchange.request.method,
+  if (!shown) return;
+  const request: HttpRequest = {
+    method: shown.exchange.request.method,
     url: ($('ib-url') as HTMLInputElement).value,
     headers: textToHeaders(($('ib-headers') as HTMLTextAreaElement).value),
-    body: ($('ib-body') as HTMLTextAreaElement).value ? { kind: 'text', text: ($('ib-body') as HTMLTextAreaElement).value } : undefined,
+    body: readBody('ib-body'),
   };
-  bro.plugin.send('proxy:forward', { holdId: currentHold.holdId, request: req });
-  closeIntercept();
+  bro.plugin.send('proxy:forward', { holdId: shown.holdId, request });
 });
 $('ib-drop').addEventListener('click', () => {
-  if (!currentHold) return;
-  bro.plugin.send('proxy:drop', currentHold.holdId);
-  closeIntercept();
+  if (shown) bro.plugin.send('proxy:drop', shown.holdId);
 });
 
 // --- views -----------------------------------------------------------------
@@ -218,14 +246,14 @@ function loadRepeater(ex: HttpExchange): void {
   ($('rep-method') as HTMLSelectElement).value = ex.request.method;
   ($('rep-url') as HTMLInputElement).value = ex.request.url;
   ($('rep-headers') as HTMLTextAreaElement).value = headersToText(ex.request.headers);
-  ($('rep-body') as HTMLTextAreaElement).value = ex.request.body?.text ?? '';
+  fillBody('rep-body', ex.request.body);
 }
 $('rep-send').addEventListener('click', async () => {
   const req: HttpRequest = {
     method: ($('rep-method') as HTMLSelectElement).value,
     url: ($('rep-url') as HTMLInputElement).value,
     headers: textToHeaders(($('rep-headers') as HTMLTextAreaElement).value),
-    body: ($('rep-body') as HTMLTextAreaElement).value ? { kind: 'text', text: ($('rep-body') as HTMLTextAreaElement).value } : undefined,
+    body: readBody('rep-body'),
   };
   if (!req.url) return;
   $('rep-out').textContent = '…';
@@ -233,7 +261,7 @@ $('rep-send').addEventListener('click', async () => {
     const ex = await bro.plugin.invoke<HttpExchange>('proxy:repeater', req);
     const r = ex.response!;
     $('rep-out').textContent =
-      `HTTP ${r.status} · ${r.timingMs} ms\n${headersToText(r.headers)}\n\n${pretty(b64ToText(r.body.b64))}`;
+      `HTTP ${r.status} · ${r.timingMs} ms\n${headersToText(r.headers)}\n\n${bodyText(r.body.b64)}`;
   } catch (e) {
     $('rep-out').textContent = String(e);
   }
@@ -243,3 +271,5 @@ $('rep-send').addEventListener('click', async () => {
 void refreshStatus().then(() => bro.plugin.invoke<HttpExchange[]>('proxy:history')).then((hist) => {
   if (hist) for (const ex of [...hist].reverse()) addRow(ex, true);
 });
+// Requests held before this panel was opened.
+void bro.plugin.invoke<Paused[]>('proxy:held').then((held) => held.forEach(addHeld));

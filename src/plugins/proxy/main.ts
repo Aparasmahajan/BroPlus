@@ -19,6 +19,7 @@ const plugin: BroPlugin = {
     const engine = new ProxyEngine(ctx.session, ctx.configDir);
     engine.onExchange = (ex) => ctx.sendToUi('proxy:exchange', ex);
     engine.onPaused = (p) => ctx.sendToUi('proxy:paused', p);
+    engine.onReleased = (holdId) => ctx.sendToUi('proxy:released', holdId);
     // Other plugins (the API client's "send through proxy") find the live proxy here.
     ctx.provide<ProxyService>('proxy', {
       get running() {
@@ -45,7 +46,7 @@ const plugin: BroPlugin = {
       return { running: engine.running };
     });
     ctx.ipc.on('proxy:intercept-set', (_e, on: boolean) => {
-      engine.intercept = on;
+      engine.setIntercept(on);
     });
     ctx.ipc.on('proxy:scope-set', (_e, scope: string[]) => {
       engine.scope = Array.isArray(scope) ? scope : [];
@@ -54,6 +55,7 @@ const plugin: BroPlugin = {
       engine.resolveHold(p.holdId, true, p.request),
     );
     ctx.ipc.on('proxy:drop', (_e, holdId: string) => engine.resolveHold(holdId, false));
+    ctx.ipc.handle('proxy:held', () => engine.held());
     ctx.ipc.handle('proxy:history', () => engine.list());
     ctx.ipc.on('proxy:clear', () => engine.clear());
     ctx.ipc.handle('proxy:repeater', (_e, req: HttpRequest) => engine.repeater(req));

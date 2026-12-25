@@ -20,6 +20,11 @@ Legend: ✅ done · 🟡 partial · ◻ to do.
   Fixed on top, still to go back to Bro: a tab whose page closed itself stayed in the list; a paused
   download resumed with old bytes from the cache after the file changed; a download whose first
   connection dropped was never retried. ◻ remaining: the offline e2e suite only runs on Windows.
+- **Proxy fixes** — ✅ done (2026-12-25): request and binary bodies kept in history; held requests
+  queue and are let go when intercept is switched off; edits resend with the right length; Repeater
+  keeps repeated headers and unpacks answers; localhost is captured; only certificates made by its
+  own CA are trusted; CA key readable by the user only; stopping restores the system proxy settings.
+  ◻ remaining: profile and private tabs (see above).
 - **Phase 0 Foundation** — ✅ done (browser + plugin host + build-time selection).
 - **Postman feature set** — ✅ done (2026-10-15): see PLUGINS.md → api-client. ◻ remaining: pm.sendRequest, CryptoJS/xml2Json in scripts, Digest/AWS/NTLM auth, OAuth 2 auth-code + PKCE (needs a browser hop), WebSocket/gRPC requests, mock servers, drag-and-drop reorder in the tree.
 - **Phase 1 API client** — ✅ done (builder, params/headers/auth/body, `{{vars}}`,

@@ -2,20 +2,20 @@
 // constructor parameter properties or import without an extension, as src/ does.
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-const out = mkdtempSync(join(tmpdir(), 'bro-plus-unit-'));
+mkdirSync('dist', { recursive: true });
+const out = mkdtempSync(join('dist', '.unit-')); // inside the project, so packages resolve
 let code = 1;
 try {
   await build({
     entryPoints: readdirSync('tests/unit').filter((f) => f.endsWith('.test.ts')).map((f) => join('tests/unit', f)),
     bundle: true,
     platform: 'node',
-    format: 'esm',
-    outExtension: { '.js': '.mjs' },
-    external: ['electron'],
+    format: 'cjs', // as the app's main process
+    outExtension: { '.js': '.cjs' },
+    packages: 'external',
     outdir: out,
     logLevel: 'error',
   });
