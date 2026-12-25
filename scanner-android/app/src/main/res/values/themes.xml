@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.BroPlus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#0E1116</item>
+        <item name="android:windowBackground">#0E1116</item>
+    </style>
+</resources>

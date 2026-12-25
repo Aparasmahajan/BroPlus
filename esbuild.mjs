@@ -188,6 +188,20 @@ const androidTargets = [
   },
 ];
 
+/** `--scanner-android`: the BroPlus scanner engine, bundled for the standalone Android scanner app. */
+const scannerAndroidTargets = [
+  {
+    ...common,
+    minify: true,
+    sourcemap: false,
+    entryPoints: { scanner: 'src/inject/scanner-android.ts' },
+    outdir: 'scanner-android/app/src/main/assets',
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome100',
+  },
+];
+
 async function copyStatic() {
   await mkdir('dist/ui', { recursive: true });
   // Core UI static assets.
@@ -211,6 +225,9 @@ async function copyStatic() {
 
 if (process.argv.includes('--android')) {
   await Promise.all(androidTargets.map((t) => build(t)));
+} else if (process.argv.includes('--scanner-android')) {
+  await Promise.all(scannerAndroidTargets.map((t) => build(t)));
+  console.log('[esbuild] scanner-android bundle built');
 } else if (watch) {
   const ctxs = await Promise.all(targets.map((t) => context(t)));
   await Promise.all(ctxs.map((c) => c.watch()));

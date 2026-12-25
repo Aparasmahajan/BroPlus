@@ -10,6 +10,7 @@
     "watch": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",
     "dev": "npm run build && electron . --enable-logging",
+    "build:scanner-assets": "node esbuild.mjs --scanner-android",
     "build:android-assets": "node esbuild.mjs --android",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test-unit.mjs",

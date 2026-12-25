@@ -6,10 +6,10 @@
 //
 // This is deliberately passive-only for now: it looks at responses, it does not inject
 // payloads. Active probing is a later, separately gated step (see ROADMAP).
-import { randomBytes } from 'node:crypto';
 import type { HttpExchange } from '../../shared/http-model';
 import { type Finding, type ScanTarget, runPassiveChecks } from '../../shared/scan';
 import { libraryFindings } from './libs';
+import { base64ToText, randomToken } from './rand';
 import {
   PROBE_MARKER_HOST,
   buildTestUrl,
@@ -300,7 +300,7 @@ export class ScanEngine {
       return { error: 'No parameters to probe. Point at a URL with a query string (e.g. ?q=…) or a page with a GET form.' };
     }
 
-    const token = 'broxss' + randomBytes(4).toString('hex');
+    const token = 'broxss' + randomToken();
     let tests = 0;
     let added = 0;
     const fetchSafe = async (u: string): Promise<FetchResult | null> => {
@@ -421,11 +421,5 @@ export class ScanEngine {
 
 /** A captured body is text if it decodes as UTF-8; otherwise there is nothing to grep. */
 function decodeBody(b64: string): string {
-  try {
-    const buf = Buffer.from(b64, 'base64');
-    const text = buf.toString('utf8');
-    return Buffer.from(text, 'utf8').equals(buf) ? text : '';
-  } catch {
-    return '';
-  }
+  return base64ToText(b64);
 }
