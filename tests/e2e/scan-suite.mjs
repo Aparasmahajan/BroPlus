@@ -2,7 +2,7 @@
 // authorization gate, passive capture through the proxy, the panel, and export.
 //   node scan-suite.mjs
 import { createServer } from 'node:http';
-import { readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectMain, chromeEval, checker, waitFor } from './lib.mjs';
@@ -154,6 +154,29 @@ check('…confirms the reflected XSS', pchecks.has('reflected-xss'));
 check('…confirms the SQL injection', pchecks.has('sql-injection'));
 check('…confirms the open redirect', pchecks.has('open-redirect'));
 check('an active probe of an unauthorized host is refused', 'error' in (await inv('scan:probe', 'http://unauthorized.example/x?q=1')));
+
+// --- nuclei (optional): discovered from the tools folder, run, parsed, gated ---
+const userData = await M(`return E.app.getPath('userData')`);
+const toolsDir = join(userData, 'tools');
+mkdirSync(toolsDir, { recursive: true });
+const fakeNuclei = join(toolsDir, 'nuclei');
+writeFileSync(
+  fakeNuclei,
+  `#!/usr/bin/env node
+const i = process.argv.indexOf('-target'); const t = process.argv[i + 1] || '';
+console.log(JSON.stringify({ 'template-id': 'tech-detect', info: { severity: 'info', name: 'Technology' }, 'matched-at': t }));
+console.log(JSON.stringify({ 'template-id': 'exposed-config', info: { severity: 'medium', name: 'Exposed config', reference: ['https://docs.example/x'] }, 'matched-at': t }));
+`,
+);
+chmodSync(fakeNuclei, 0o755);
+check('nuclei is detected once its binary is in the tools folder', (await inv('scan:nuclei-available')).available);
+send('scan:clear');
+await waitFor(async () => (await state()).findings.length === 0, 4000);
+const nres = await inv('scan:nuclei', `${url}page`);
+check('nuclei runs and folds its results into the findings', 'found' in nres && nres.found === 2, JSON.stringify(nres));
+const nf = (await state()).findings.filter((f) => f.check.startsWith('nuclei:'));
+check('…tagged as nuclei findings with mapped severity', nf.length === 2 && nf.some((f) => f.severity === 'medium'), JSON.stringify(nf.map((f) => [f.check, f.severity])));
+check('nuclei on an unauthorized host is refused', 'error' in (await inv('scan:nuclei', 'http://unauthorized.example/')));
 
 srv.close();
 done();

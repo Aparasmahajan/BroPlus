@@ -2,12 +2,15 @@
 // mode + panel. Actively scans hosts you have authorized, and passively checks the
 // traffic the proxy captures as you browse. Depends on `proxy` (for capture) and `diff`.
 import { dialog, net, type IncomingMessage } from 'electron';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import type { BroPlugin, MainContext } from '../../core/plugin';
 import type { ProxyService } from '../../shared/services';
 import { reportHtml, reportMarkdown } from '../../shared/scan';
 import { diffLines } from '../diff';
 import { ScanEngine, type FetchResult, safeHost } from './engine';
+import { resolveNucleiBin, runNuclei, type NucleiHandle } from './nuclei';
 
 const MAX_BODY = 512 * 1024; // enough to see headers, forms and error pages, without holding whole downloads
 
@@ -113,6 +116,47 @@ const plugin: BroPlugin = {
     });
     ctx.ipc.on('scan:crawl-stop', () => engine.stopCrawl());
     ctx.ipc.handle('scan:probe', (_e, url: string) => engine.probe(String(url)));
+
+    // --- nuclei (optional template scanner) --------------------------------------
+    const whichNuclei = (name: string): string | null => {
+      const finder = process.platform === 'win32' ? 'where' : 'which';
+      const r = spawnSync(finder, [name], { encoding: 'utf8' });
+      const line = (r.stdout || '').split(/\r?\n/).find(Boolean);
+      return r.status === 0 && line ? line.trim() : null;
+    };
+    const nucleiBin = () => resolveNucleiBin(ctx.configDir, process.env, existsSync, whichNuclei);
+    let nuclei: NucleiHandle | null = null;
+
+    ctx.ipc.handle('scan:nuclei', async (_e, url: string) => {
+      const target = String(url);
+      const host = safeHost(target);
+      if (!host) return { error: 'That is not a valid http(s) URL.' };
+      if (!engine.inScope(host)) return { error: `${host} is out of scope.` };
+      if (!engine.isAuthorized(host)) return { error: `Confirm you are authorized to test ${host} before running nuclei.` };
+      const bin = nucleiBin();
+      if (!bin) {
+        return { error: 'nuclei isn’t available. Install it (projectdiscovery.io/nuclei), then put it on PATH, in Bro’s tools folder, or set BRO_NUCLEI_BIN.' };
+      }
+      if (nuclei) return { error: 'A nuclei scan is already running.' };
+      ctx.sendToUi('scan:nuclei', { running: true, found: 0, current: target });
+      let found = 0;
+      try {
+        const handle = runNuclei(bin, target, (f) => {
+          found += engine.addFindings([f]);
+          ctx.sendToUi('scan:nuclei', { running: true, found, current: target });
+        });
+        nuclei = handle;
+        await handle.done;
+        return { found };
+      } catch (e) {
+        return { error: `nuclei failed to run: ${e instanceof Error ? e.message : String(e)}` };
+      } finally {
+        nuclei = null;
+        ctx.sendToUi('scan:nuclei', { running: false, found, current: '' });
+      }
+    });
+    ctx.ipc.on('scan:nuclei-stop', () => nuclei?.stop());
+    ctx.ipc.handle('scan:nuclei-available', () => ({ available: !!nucleiBin() }));
     ctx.ipc.handle('scan:authorized', (_e, host: string) => engine.isAuthorized(String(host)));
     ctx.ipc.on('scan:authorize', (_e, p: { host: string; on: boolean }) => engine.authorize(String(p.host), !!p.on));
     ctx.ipc.on('scan:scope-set', (_e, scope: string[]) => {

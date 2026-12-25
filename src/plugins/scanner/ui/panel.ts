@@ -152,6 +152,27 @@ $('probe').addEventListener('click', async () => {
   $('probe').removeAttribute('disabled');
 });
 
+$('nuclei').addEventListener('click', async () => {
+  const url = ($('url') as HTMLInputElement).value.trim();
+  if (!url) return;
+  setStatus('Running nuclei…');
+  const r = await bro.plugin.invoke<{ found: number } | { error: string }>('scan:nuclei', url);
+  setStatus('error' in r ? r.error : `nuclei added ${r.found} finding(s).`);
+});
+
+bro.plugin.on<{ running: boolean; found: number; current: string }>('scan:nuclei', (p) => {
+  $('nuclei').toggleAttribute('disabled', p.running);
+  $('stop').toggleAttribute('hidden', !p.running);
+  const box = $('crawl-progress');
+  box.hidden = !p.running;
+  if (p.running) box.textContent = `nuclei: ${p.found} finding(s) so far — ${p.current}`;
+});
+
+// Show the nuclei button only when the binary is available.
+void bro.plugin.invoke<{ available: boolean }>('scan:nuclei-available').then((r) => {
+  $('nuclei').toggleAttribute('hidden', !r.available);
+});
+
 $('crawl').addEventListener('click', async () => {
   const url = ($('url') as HTMLInputElement).value.trim();
   if (!url) return;
@@ -163,8 +184,9 @@ $('crawl').addEventListener('click', async () => {
 });
 
 $('stop').addEventListener('click', () => {
-  bro.plugin.send('scan:crawl-stop');
-  setStatus('Stopping the crawl…');
+  bro.plugin.send('scan:crawl-stop'); // stops whichever long run is active
+  bro.plugin.send('scan:nuclei-stop');
+  setStatus('Stopping…');
 });
 
 bro.plugin.on<{ running: boolean; done: number; queued: number; current: string }>('scan:crawl', (p) => {

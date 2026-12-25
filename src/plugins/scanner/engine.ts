@@ -367,6 +367,11 @@ export class ScanEngine {
     return this.record(libraryFindings(url, res.body));
   }
 
+  /** Merge findings from elsewhere (e.g. a nuclei run) into the list, de-duplicated. */
+  addFindings(findings: Finding[]): number {
+    return this.record(findings);
+  }
+
   private record(findings: Finding[]): number {
     let added = 0;
     for (const f of findings) {

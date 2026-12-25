@@ -34,8 +34,10 @@ Legend: ✅ done · 🟡 partial · ◻ to do.
   unified diff) are in. A crawler walks an authorized, in-scope site from a start URL (page/depth
   caps, robots.txt, a polite delay, Stop), checking each page and its scripts. Active probes
   (reflected XSS, error-based SQLi, open redirect) fuzz a URL's parameters and its GET forms with
-  benign markers — explicit action only, gated on authorization + scope. ◻ remaining (optional):
-  bundle nuclei templates for a wider active-check set.
+  benign markers — explicit action only, gated on authorization + scope. nuclei integration: if its
+  binary is found (BRO_NUCLEI_BIN, Bro's tools folder, or PATH) the scanner runs its templates and
+  folds the results into the same findings/report, gated the same way. ◻ remaining (optional): an
+  in-app downloader for the nuclei binary (today it's bring-your-own).
 - **Phase 0 Foundation** — ✅ done (browser + plugin host + build-time selection).
 - **Postman feature set** — ✅ done (2026-10-15): see PLUGINS.md → api-client. ◻ remaining: pm.sendRequest, CryptoJS/xml2Json in scripts, Digest/AWS/NTLM auth, OAuth 2 auth-code + PKCE (needs a browser hop), WebSocket/gRPC requests, mock servers, drag-and-drop reorder in the tree.
 - **Phase 1 API client** — ✅ done (builder, params/headers/auth/body, `{{vars}}`,
