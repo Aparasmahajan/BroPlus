@@ -172,3 +172,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Active probe button — flagged because it sends payloads */
+.mini-btn.danger {
+  border-color: #7a2630;
+  color: #ffb3bd;
+}
+.mini-btn.danger:hover {
+  background: #3a1217;
+}

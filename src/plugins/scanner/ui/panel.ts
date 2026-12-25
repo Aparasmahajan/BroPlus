@@ -138,6 +138,20 @@ $('scan').addEventListener('click', async () => {
   $('scan').removeAttribute('disabled');
 });
 
+$('probe').addEventListener('click', async () => {
+  const url = ($('url') as HTMLInputElement).value.trim();
+  if (!url) return;
+  $('probe').setAttribute('disabled', 'true');
+  setStatus('Active probing (sending test payloads)…');
+  try {
+    const r = await bro.plugin.invoke<{ tests: number; added: number } | { error: string }>('scan:probe', url);
+    setStatus('error' in r ? r.error : `Sent ${r.tests} probe(s); ${r.added} new finding(s).`);
+  } catch (e) {
+    setStatus(String(e));
+  }
+  $('probe').removeAttribute('disabled');
+});
+
 $('crawl').addEventListener('click', async () => {
   const url = ($('url') as HTMLInputElement).value.trim();
   if (!url) return;

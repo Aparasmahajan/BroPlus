@@ -1,7 +1,7 @@
 // scanner — SURFACE plugin (research vulnerability scanner). Contributes the 'scan'
 // mode + panel. Actively scans hosts you have authorized, and passively checks the
 // traffic the proxy captures as you browse. Depends on `proxy` (for capture) and `diff`.
-import { dialog } from 'electron';
+import { dialog, net, type IncomingMessage } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import type { BroPlugin, MainContext } from '../../core/plugin';
 import type { ProxyService } from '../../shared/services';
@@ -22,16 +22,66 @@ const plugin: BroPlugin = {
   },
 
   registerMain(ctx: MainContext): void {
-    // Fetch through the shared session, so scans carry the user's cookies and ride the proxy when it runs.
-    const fetchUrl = async (url: string): Promise<FetchResult> => {
-      const res = await ctx.session.fetch(url, { cache: 'no-store', redirect: 'manual' });
-      const headers = [...res.headers].filter(([k]) => k.toLowerCase() !== 'set-cookie') as [string, string][];
-      for (const c of res.headers.getSetCookie?.() ?? []) headers.push(['set-cookie', c]);
-      const buf = Buffer.from(await res.arrayBuffer());
-      const slice = buf.subarray(0, MAX_BODY);
-      const body = Buffer.from(slice.toString('utf8'), 'utf8').equals(slice) ? slice.toString('utf8') : '';
-      return { status: res.status, headers, body };
-    };
+    // Fetch through the shared session (so scans carry the user's cookies and ride the proxy when it
+    // runs). net.request with redirect:'manual' surfaces a 3xx's status + Location — session.fetch
+    // would hide them behind an opaque response, which open-redirect detection needs to see.
+    const fetchUrl = (url: string): Promise<FetchResult> =>
+      new Promise((resolve, reject) => {
+        const req = net.request({ url, session: ctx.session, useSessionCookies: true, redirect: 'manual' });
+        const timer = setTimeout(() => {
+          try {
+            req.abort();
+          } catch {
+            /* already done */
+          }
+          reject(new Error('timed out'));
+        }, 15_000);
+        const toHeaders = (h: Record<string, string | string[]>): [string, string][] => {
+          const out: [string, string][] = [];
+          for (const [k, v] of Object.entries(h)) {
+            if (Array.isArray(v)) v.forEach((x) => out.push([k, String(x)]));
+            else if (v != null) out.push([k, String(v)]);
+          }
+          return out;
+        };
+        // A 3xx in manual mode arrives as 'redirect' (and is not followed): capture it as the response.
+        req.on('redirect', (status: number, _method: string, redirectUrl: string, responseHeaders: Record<string, string | string[]>) => {
+          clearTimeout(timer);
+          try {
+            req.abort();
+          } catch {
+            /* already done */
+          }
+          const headers = toHeaders(responseHeaders);
+          if (!headers.some(([k]) => k.toLowerCase() === 'location')) headers.push(['location', redirectUrl]);
+          resolve({ status, headers, body: '' });
+        });
+        req.on('response', (res: IncomingMessage) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          res.on('data', (c: Buffer) => {
+            if (size < MAX_BODY) {
+              chunks.push(c);
+              size += c.length;
+            }
+          });
+          res.on('end', () => {
+            clearTimeout(timer);
+            const buf = Buffer.concat(chunks).subarray(0, MAX_BODY);
+            const body = Buffer.from(buf.toString('utf8'), 'utf8').equals(buf) ? buf.toString('utf8') : '';
+            resolve({ status: res.statusCode ?? 0, headers: toHeaders(res.headers as Record<string, string | string[]>), body });
+          });
+          res.on('error', (e: Error) => {
+            clearTimeout(timer);
+            reject(e);
+          });
+        });
+        req.on('error', (e) => {
+          clearTimeout(timer);
+          reject(e);
+        });
+        req.end();
+      });
 
     const engine = new ScanEngine(fetchUrl);
     // Passive pass: watch what the proxy captures while browsing an in-scope host.
@@ -62,6 +112,7 @@ const plugin: BroPlugin = {
       return engine.crawl(String(p.url), opts);
     });
     ctx.ipc.on('scan:crawl-stop', () => engine.stopCrawl());
+    ctx.ipc.handle('scan:probe', (_e, url: string) => engine.probe(String(url)));
     ctx.ipc.handle('scan:authorized', (_e, host: string) => engine.isAuthorized(String(host)));
     ctx.ipc.on('scan:authorize', (_e, p: { host: string; on: boolean }) => engine.authorize(String(p.host), !!p.on));
     ctx.ipc.on('scan:scope-set', (_e, scope: string[]) => {

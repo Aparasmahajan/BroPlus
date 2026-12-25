@@ -39,6 +39,15 @@ const srv = createServer((q, s) => {
   if (q.url.startsWith('/sub1')) return s.end('<title>sub1</title><script src="/jquery-1.8.3.min.js"></script>');
   if (q.url.startsWith('/sub2')) return s.end('<title>sub2</title>a page');
   if (q.url.startsWith('/secret')) return s.end('<title>secret</title>should not be crawled');
+  // A deliberately vulnerable endpoint for the active probe: q reflects raw, id errors on a quote,
+  // next is an open redirect.
+  if (q.url.startsWith('/vuln')) {
+    const u = new URL(q.url, 'http://x');
+    const next = u.searchParams.get('next') || '';
+    if (next.startsWith('http')) { s.statusCode = 302; s.setHeader('location', next); return s.end(); }
+    if ((u.searchParams.get('id') || '').includes("'")) { s.statusCode = 500; return s.end('You have an error in your SQL syntax; check the manual for MySQL'); }
+    return s.end(`<title>vuln</title><div>results for ${u.searchParams.get('q') || ''}</div>`);
+  }
   s.end(`<title>planted</title>You have an error in your SQL syntax; check the manual for MySQL near '${q.url}'`);
 });
 const port = await new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv.address().port)));
@@ -134,6 +143,17 @@ check('a crawl visits the hub and its two linked pages', 'pages' in crawl && cra
 check('…staying on-host and obeying robots.txt (off-host + /secret skipped)', !hits.some((h) => h.startsWith('/secret')) && !hits.includes('/off'), hits.join(','));
 check('…and collects findings from the crawled pages (jQuery on sub1)', (await state()).findings.some((f) => f.check === 'vulnerable-library' && f.title.includes('jQuery')));
 check('a crawl of an unauthorized host is refused', 'error' in (await inv('scan:crawl', { url: 'http://unauthorized.example/' })));
+
+// --- active probe: sends payloads, confirms real bugs, stays gated ---
+send('scan:clear');
+await waitFor(async () => (await state()).findings.length === 0, 4000);
+const probe = await inv('scan:probe', `${url}vuln?q=hi&id=1&next=/home`);
+check('an active probe runs and reports how many tests it sent', 'tests' in probe && probe.tests > 0, JSON.stringify(probe));
+const pchecks = await checks();
+check('…confirms the reflected XSS', pchecks.has('reflected-xss'));
+check('…confirms the SQL injection', pchecks.has('sql-injection'));
+check('…confirms the open redirect', pchecks.has('open-redirect'));
+check('an active probe of an unauthorized host is refused', 'error' in (await inv('scan:probe', 'http://unauthorized.example/x?q=1')));
 
 srv.close();
 done();

@@ -6,9 +6,24 @@
 //
 // This is deliberately passive-only for now: it looks at responses, it does not inject
 // payloads. Active probing is a later, separately gated step (see ROADMAP).
+import { randomBytes } from 'node:crypto';
 import type { HttpExchange } from '../../shared/http-model';
 import { type Finding, type ScanTarget, runPassiveChecks } from '../../shared/scan';
 import { libraryFindings } from './libs';
+import {
+  PROBE_MARKER_HOST,
+  buildTestUrl,
+  injectionPoints,
+  isOpenRedirect,
+  looksLikeSqlError,
+  redirectFinding,
+  reflectsMarkup,
+  sqliFinding,
+  xssFinding,
+} from './probe';
+
+const MAX_POINTS = 6; // injection points probed per request
+const MAX_PARAMS = 10; // parameters fuzzed per point
 
 export interface FetchResult {
   status: number;
@@ -260,6 +275,67 @@ export class ScanEngine {
 
   stopCrawl(): void {
     this.stopFlag = true;
+  }
+
+  /**
+   * ACTIVE probing: send crafted inputs to the URL's parameters (and its GET forms) to confirm
+   * reflected XSS, SQL errors and open redirects. This sends attack-shaped payloads, so it is gated
+   * on authorization + scope just like scan(), and runs only when explicitly called — never from
+   * observe() or crawl(). Payloads are benign markers.
+   */
+  async probe(url: string): Promise<{ tests: number; added: number } | { error: string }> {
+    const host = safeHost(url);
+    if (!host) return { error: 'That is not a valid http(s) URL.' };
+    if (!this.inScope(host)) return { error: `${host} is out of scope.` };
+    if (!this.isAuthorized(host)) return { error: `Confirm you are authorized to test ${host} before probing it.` };
+
+    let pageBody = '';
+    try {
+      pageBody = (await this.fetchUrl(url)).body;
+    } catch {
+      /* probe the URL's own params even if the page itself won't load */
+    }
+    const points = injectionPoints(url, pageBody).slice(0, MAX_POINTS);
+    if (!points.length) {
+      return { error: 'No parameters to probe. Point at a URL with a query string (e.g. ?q=…) or a page with a GET form.' };
+    }
+
+    const token = 'broxss' + randomBytes(4).toString('hex');
+    let tests = 0;
+    let added = 0;
+    const fetchSafe = async (u: string): Promise<FetchResult | null> => {
+      try {
+        return await this.fetchUrl(u);
+      } catch {
+        return null;
+      }
+    };
+
+    for (const point of points) {
+      for (const name of point.params.slice(0, MAX_PARAMS)) {
+        // Reflected XSS: does an angle-bracketed marker come back unencoded?
+        const xss = await fetchSafe(buildTestUrl(point, name, `'"><${token}>`));
+        tests++;
+        if (xss && reflectsMarkup(xss.body, token)) added += this.record([xssFinding(buildTestUrl(point, name, 'bro'), name)]);
+
+        // Error-based SQLi: a quote raises a DB error that a benign value does not.
+        const benign = await fetchSafe(buildTestUrl(point, name, 'bro'));
+        const quoted = await fetchSafe(buildTestUrl(point, name, "bro'"));
+        tests++;
+        if (quoted && looksLikeSqlError(quoted.body) && !(benign && looksLikeSqlError(benign.body))) {
+          added += this.record([sqliFinding(buildTestUrl(point, name, 'bro'), name)]);
+        }
+
+        // Open redirect: does the parameter send us to an external marker host?
+        const redirUrl = buildTestUrl(point, name, `https://${PROBE_MARKER_HOST}/`);
+        const redir = await fetchSafe(redirUrl);
+        tests++;
+        if (redir && isOpenRedirect(redir.status, redir.headers, PROBE_MARKER_HOST)) {
+          added += this.record([redirectFinding(buildTestUrl(point, name, 'bro'), name)]);
+        }
+      }
+    }
+    return { tests, added };
   }
 
   isCrawling(): boolean {
